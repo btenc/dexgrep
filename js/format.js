@@ -161,8 +161,10 @@ async function onFormatMonthChange(yearMonth) {
   formatSelect.innerHTML = '<option value="">loading...</option>';
   try {
     const html = await smogonFetch(`${SMOGON_STATS_URL}/${yearMonth}/`);
-    allFormatIds = parseLinks(html, /\.txt$/)
-      .map((h) => h.slice(0, -4))
+    // Smogon serves these as .txt.gz in the directory listing, but the plain
+    // .txt URL still resolves (the server decompresses on the fly).
+    allFormatIds = parseLinks(html, /\.txt(\.gz)?$/)
+      .map((h) => h.replace(/\.txt(\.gz)?$/, ""))
       .reverse();
     const showAll =
       document.getElementById("format-all-cutoffs")?.checked || false;

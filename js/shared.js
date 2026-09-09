@@ -1,6 +1,6 @@
 // Constants
 
-const SITE_UPDATED = "2026-06-24";
+const SITE_UPDATED = "2026-09-09";
 
 // Gen 6+ (current): 18 types including Fairy.
 // prettier-ignore
