@@ -4,7 +4,7 @@ const RESULT_COLS = 18;
 
 let selectedGen = 0; // 0 = no generation mechanics; 1-9 = specific generation; CHAMPIONS_GEN (31) = champions tier
 
-let nameFilters = []; // [{ mode: "includes"|"excludes", texts: [] }]
+let nameFilters = []; // [{ mode: "includes"|"excludes"|"is", texts: [] }]
 let pokemonTypeFilters = []; // [{ mode: "is"|"is-not", types: [] }]
 let moveGroups = []; // [{ moves: [{ name, stab }] }]
 let abilityFilter = []; // ability names, OR-ed
@@ -12,49 +12,69 @@ let typeFilters = []; // [{ mode, types: [] }]
 let statFilters = []; // [{ stat, op, val }]
 let selectedFilters = new Set(); // regulation IDs, AND-ed
 
+// Converts text to a whole number, or 0 if it is not a number.
+function parseIntOrZero(text) {
+  const number = parseInt(text, 10);
+  if (Number.isNaN(number)) {
+    return 0;
+  }
+  return number;
+}
+
 // Generation selector
 
-function onGenChange(value) {
-  selectedGen = parseInt(value) || 0;
+// Applies a generation change: removes types that didn't exist yet and re-renders the
+// type rows so they only offer types from that generation.
+function applySelectedGen(gen) {
+  selectedGen = gen;
   pruneTypesForGen(selectedGen);
   renderPokemonTypeRows();
   renderTypeRows();
 }
 
+function onGenChange(value) {
+  applySelectedGen(parseGen(value));
+}
+
+// Regulation / Pokédex filter sets
+
 function renderFilterSets() {
+  const container = document.getElementById("filter-rows");
+
   if (Object.keys(FILTER_DATA).length === 0) {
     if (filtersLoadFailed) {
-      document.getElementById("filter-rows").textContent =
-        "error loading filters";
+      container.textContent = "error loading filters";
     } else {
-      document.getElementById("filter-rows").textContent = "loading...";
+      container.textContent = "loading...";
     }
     return;
   }
+
   const categories = {};
   for (const [id, meta] of Object.entries(FILTER_DATA)) {
-    const cat = meta.category || "Other";
-    if (!categories[cat]) categories[cat] = [];
-    categories[cat].push([id, meta]);
+    const category = meta.category || "Other";
+    if (!categories[category]) {
+      categories[category] = [];
+    }
+    categories[category].push([id, meta]);
   }
 
-  document.getElementById("filter-rows").innerHTML = Object.entries(categories)
+  container.innerHTML = Object.entries(categories)
     .map(([category, filters]) => {
       const hasChecked = filters.some(([id]) => selectedFilters.has(id));
       const checkboxes = filters
         .map(
           ([id, meta]) => `
           <label>
-            <input type="checkbox" value="${escapeHTML(id)}"
-              ${selectedFilters.has(id) ? "checked" : ""}
-              onchange="onFilterToggle('${escapeHTML(id)}', this.checked)">
+            <input type="checkbox" value="${escapeHTML(id)}" data-action="toggle-filter"
+              ${attributeIf(selectedFilters.has(id), "checked")}>
             ${escapeHTML(meta.name || id)}
           </label>
         `,
         )
         .join(" ");
       return `
-        <details ${hasChecked ? "open" : ""}>
+        <details ${attributeIf(hasChecked, "open")}>
           <summary>${escapeHTML(category)}</summary>
           <div>${checkboxes}</div>
         </details>
@@ -64,31 +84,36 @@ function renderFilterSets() {
 }
 
 function onFilterToggle(filterId, checked) {
-  if (checked) {
-    selectedFilters.add(filterId);
-    const meta = FILTER_DATA[filterId];
-    if (meta && meta.gen) {
-      selectedGen = meta.gen;
-      const genSelect = document.getElementById("gen-select");
-      if (genSelect) genSelect.value = selectedGen;
-      pruneTypesForGen(selectedGen);
-      renderPokemonTypeRows();
-      renderTypeRows();
-    }
-  } else {
+  if (!checked) {
     selectedFilters.delete(filterId);
+    return;
+  }
+
+  selectedFilters.add(filterId);
+
+  // Some filters belong to a generation, so selecting one also selects that generation.
+  const meta = FILTER_DATA[filterId];
+  if (meta && meta.gen) {
+    setGenSelectValue(meta.gen);
+    applySelectedGen(meta.gen);
   }
 }
 
-// Removes types from active type filter state that don't exist in the given gen.
-// Called whenever the generation changes to prevent silently filtering on invalid types.
+// Removes types from active type filter state that don't exist in the given gen (or at
+// all, such as a mistyped type in a link). Called whenever the generation changes to
+// prevent silently filtering on invalid types. A Pokémon type row left with no types is
+// removed, as when its last type is removed by hand. (A type effectiveness row can have
+// no types ticked, so it stays.)
 function pruneTypesForGen(gen) {
   const valid = new Set(typesExistingInGen(gen));
-  for (const f of pokemonTypeFilters) {
-    f.types = f.types.filter((t) => valid.has(t));
+  for (const filter of pokemonTypeFilters) {
+    filter.types = filter.types.filter((type) => valid.has(type));
   }
-  for (const f of typeFilters) {
-    f.types = f.types.filter((t) => valid.has(t));
+  pokemonTypeFilters = pokemonTypeFilters.filter(
+    (filter) => filter.types.length > 0,
+  );
+  for (const filter of typeFilters) {
+    filter.types = filter.types.filter((type) => valid.has(type));
   }
 }
 
@@ -99,40 +124,50 @@ function addNameFilter() {
   renderNameFilters();
 }
 
-function addTextToNameFilter(gi) {
-  nameFilters[gi].texts.push("");
+function removeNameFilterRow(row) {
+  nameFilters.splice(row, 1);
   renderNameFilters();
 }
 
-function removeTextFromNameFilter(gi, ti) {
-  nameFilters[gi].texts.splice(ti, 1);
-  if (nameFilters[gi].texts.length === 0) {
-    nameFilters.splice(gi, 1);
+function addTextToNameFilter(row) {
+  nameFilters[row].texts.push("");
+  renderNameFilters();
+}
+
+function removeTextFromNameFilter(row, item) {
+  nameFilters[row].texts.splice(item, 1);
+  if (nameFilters[row].texts.length === 0) {
+    nameFilters.splice(row, 1);
   }
   renderNameFilters();
 }
 
-function renderNameFilterText(text, gi, ti) {
+function renderNameFilterText(text, row, item) {
   return `
-    ${ti > 0 ? "<small>or</small>" : ""}
+    ${separatorLabel(item, "or")}
     <input type="text" value="${escapeHTML(text)}" size="18" placeholder="e.g. mega"
-      onchange="nameFilters[${gi}].texts[${ti}] = this.value">
-    <button onclick="removeTextFromNameFilter(${gi},${ti})">x</button>
+      aria-label="name text" data-action="set-text" data-row="${row}" data-item="${item}">
+    <button data-action="remove-text" data-row="${row}" data-item="${item}">x</button>
   `;
 }
 
-function renderNameFilterRow(f, gi) {
+function renderNameFilterRow(filter, row) {
+  const texts = filter.texts
+    .map((text, item) => renderNameFilterText(text, row, item))
+    .join("");
+
   return `
-    ${gi > 0 ? "<small>AND</small>" : ""}
+    ${separatorLabel(row, "AND")}
     <div class="filter-row">
-      <select onchange="nameFilters[${gi}].mode = this.value">
-        <option value="includes" ${f.mode === "includes" ? "selected" : ""}>includes</option>
-        <option value="excludes" ${f.mode === "excludes" ? "selected" : ""}>excludes</option>
+      <select aria-label="name match" data-action="set-mode" data-row="${row}">
+        <option value="includes" ${attributeIf(filter.mode === "includes", "selected")}>includes</option>
+        <option value="excludes" ${attributeIf(filter.mode === "excludes", "selected")}>excludes</option>
+        <option value="is" ${attributeIf(filter.mode === "is", "selected")}>is exactly</option>
       </select>
-      ${f.texts.map((text, ti) => renderNameFilterText(text, gi, ti)).join("")}
+      ${texts}
       <br>
-      <button onclick="addTextToNameFilter(${gi})">+ or</button>
-      <button onclick="nameFilters.splice(${gi},1);renderNameFilters()">- row</button>
+      <button data-action="add-text" data-row="${row}">+ or</button>
+      <button data-action="remove-row" data-row="${row}">- row</button>
     </div>
   `;
 }
@@ -151,45 +186,55 @@ function addPokemonTypeRow() {
   renderPokemonTypeRows();
 }
 
-function addTypeToPokemonTypeRow(gi) {
-  pokemonTypeFilters[gi].types.push("normal");
+function removePokemonTypeRow(row) {
+  pokemonTypeFilters.splice(row, 1);
   renderPokemonTypeRows();
 }
 
-function removeTypeFromPokemonTypeRow(gi, ti) {
-  pokemonTypeFilters[gi].types.splice(ti, 1);
-  if (pokemonTypeFilters[gi].types.length === 0) {
-    pokemonTypeFilters.splice(gi, 1);
+function addTypeToPokemonTypeRow(row) {
+  pokemonTypeFilters[row].types.push("normal");
+  renderPokemonTypeRows();
+}
+
+function removeTypeFromPokemonTypeRow(row, item) {
+  pokemonTypeFilters[row].types.splice(item, 1);
+  if (pokemonTypeFilters[row].types.length === 0) {
+    pokemonTypeFilters.splice(row, 1);
   }
   renderPokemonTypeRows();
 }
 
-function renderTypeSelect(selectedType, gi, ti) {
+function renderTypeSelect(selectedType, row, item) {
   const options = typesExistingInGen(selectedGen)
     .map(
-      (t) =>
-        `<option value="${t}" ${t === selectedType ? "selected" : ""}>${t}</option>`,
+      (type) =>
+        `<option value="${type}" ${attributeIf(type === selectedType, "selected")}>${type}</option>`,
     )
     .join("");
+
   return `
-    ${ti > 0 ? "<small>or</small>" : ""}
-    <select onchange="pokemonTypeFilters[${gi}].types[${ti}] = this.value">${options}</select>
-    <button onclick="removeTypeFromPokemonTypeRow(${gi},${ti})">x</button>
+    ${separatorLabel(item, "or")}
+    <select aria-label="type" data-action="set-type" data-row="${row}" data-item="${item}">${options}</select>
+    <button data-action="remove-type" data-row="${row}" data-item="${item}">x</button>
   `;
 }
 
-function renderPokemonTypeFilterRow(filter, gi) {
+function renderPokemonTypeFilterRow(filter, row) {
+  const typeSelects = filter.types
+    .map((type, item) => renderTypeSelect(type, row, item))
+    .join("");
+
   return `
-    ${gi > 0 ? "<small>AND</small>" : ""}
+    ${separatorLabel(row, "AND")}
     <div class="filter-row">
-      <select onchange="pokemonTypeFilters[${gi}].mode = this.value">
-        <option value="is"     ${filter.mode === "is" ? "selected" : ""}>is</option>
-        <option value="is-not" ${filter.mode === "is-not" ? "selected" : ""}>is not</option>
+      <select aria-label="type match" data-action="set-mode" data-row="${row}">
+        <option value="is"     ${attributeIf(filter.mode === "is", "selected")}>is</option>
+        <option value="is-not" ${attributeIf(filter.mode === "is-not", "selected")}>is not</option>
       </select>
-      ${filter.types.map((type, ti) => renderTypeSelect(type, gi, ti)).join("")}
+      ${typeSelects}
       <br>
-      <button onclick="addTypeToPokemonTypeRow(${gi})">+ or</button>
-      <button onclick="pokemonTypeFilters.splice(${gi},1);renderPokemonTypeRows()">- row</button>
+      <button data-action="add-type" data-row="${row}">+ or</button>
+      <button data-action="remove-row" data-row="${row}">- row</button>
     </div>
   `;
 }
@@ -207,14 +252,19 @@ function addAbility() {
   renderAbilities();
 }
 
+function removeAbility(item) {
+  abilityFilter.splice(item, 1);
+  renderAbilities();
+}
+
 function renderAbilities() {
   document.getElementById("ability-rows").innerHTML = abilityFilter
     .map(
-      (name, i) => `
-      ${i > 0 ? "<small>or</small>" : ""}
+      (name, item) => `
+      ${separatorLabel(item, "or")}
       <input type="text" value="${escapeHTML(name)}" size="18" placeholder="ability name"
-        list="ability-datalist" onchange="abilityFilter[${i}] = this.value">
-      <button onclick="abilityFilter.splice(${i},1);renderAbilities()">x</button>
+        aria-label="ability name" list="ability-datalist" data-action="set-ability" data-item="${item}">
+      <button data-action="remove-ability" data-item="${item}">x</button>
     `,
     )
     .join("");
@@ -227,40 +277,49 @@ function addMoveRow() {
   renderMoveRows();
 }
 
-function addMoveToGroup(gi) {
-  moveGroups[gi].moves.push({ name: "", stab: false });
+function removeMoveRow(row) {
+  moveGroups.splice(row, 1);
   renderMoveRows();
 }
 
-function removeMoveFromGroup(gi, mi) {
-  moveGroups[gi].moves.splice(mi, 1);
-  if (moveGroups[gi].moves.length === 0) {
-    moveGroups.splice(gi, 1);
+function addMoveToGroup(row) {
+  moveGroups[row].moves.push({ name: "", stab: false });
+  renderMoveRows();
+}
+
+function removeMoveFromGroup(row, item) {
+  moveGroups[row].moves.splice(item, 1);
+  if (moveGroups[row].moves.length === 0) {
+    moveGroups.splice(row, 1);
   }
   renderMoveRows();
 }
 
-function renderMoveEntry(move, gi, mi) {
+function renderMoveEntry(move, row, item) {
   return `
-    ${mi > 0 ? "<small>or</small>" : ""}
+    ${separatorLabel(item, "or")}
     <input type="text" value="${escapeHTML(move.name)}" size="18" placeholder="move name"
-      list="move-datalist" onchange="moveGroups[${gi}].moves[${mi}].name = this.value">
+      aria-label="move name" list="move-datalist" data-action="set-move" data-row="${row}" data-item="${item}">
     <label>
-      <input type="checkbox" ${move.stab ? "checked" : ""}
-        onchange="moveGroups[${gi}].moves[${mi}].stab = this.checked"> stab
+      <input type="checkbox" ${attributeIf(move.stab, "checked")}
+        data-action="set-stab" data-row="${row}" data-item="${item}"> stab
     </label>
-    <button onclick="removeMoveFromGroup(${gi},${mi})">x</button>
+    <button data-action="remove-move" data-row="${row}" data-item="${item}">x</button>
   `;
 }
 
-function renderMoveGroupRow(group, gi) {
+function renderMoveGroupRow(group, row) {
+  const moves = group.moves
+    .map((move, item) => renderMoveEntry(move, row, item))
+    .join("");
+
   return `
-    ${gi > 0 ? "<small>AND</small>" : ""}
+    ${separatorLabel(row, "AND")}
     <div class="filter-row">
-      ${group.moves.map((move, mi) => renderMoveEntry(move, gi, mi)).join("")}
+      ${moves}
       <br>
-      <button onclick="addMoveToGroup(${gi})">+ or</button>
-      <button onclick="moveGroups.splice(${gi},1);renderMoveRows()">- row</button>
+      <button data-action="add-move" data-row="${row}">+ or</button>
+      <button data-action="remove-row" data-row="${row}">- row</button>
     </div>
   `;
 }
@@ -287,28 +346,33 @@ function addTypeRow() {
   renderTypeRows();
 }
 
-function toggleType(i, type, checked) {
+function removeTypeRow(row) {
+  typeFilters.splice(row, 1);
+  renderTypeRows();
+}
+
+function toggleType(row, type, checked) {
   if (checked) {
-    if (!typeFilters[i].types.includes(type)) {
-      typeFilters[i].types.push(type);
+    if (!typeFilters[row].types.includes(type)) {
+      typeFilters[row].types.push(type);
     }
   } else {
-    typeFilters[i].types = typeFilters[i].types.filter((t) => t !== type);
+    typeFilters[row].types = typeFilters[row].types.filter((t) => t !== type);
   }
 }
 
-function renderTypeFilterRow(filter, i) {
+function renderTypeFilterRow(filter, row) {
   const modeOptions = TYPE_MODES.map(
-    (m) =>
-      `<option value="${m.value}" ${m.value === filter.mode ? "selected" : ""}>${m.label}</option>`,
+    (mode) =>
+      `<option value="${mode.value}" ${attributeIf(mode.value === filter.mode, "selected")}>${mode.label}</option>`,
   ).join("");
 
   const typeCheckboxes = typesExistingInGen(selectedGen)
     .map(
       (type) => `
       <label>
-        <input type="checkbox" ${filter.types.includes(type) ? "checked" : ""}
-          onchange="toggleType(${i},'${type}',this.checked)">
+        <input type="checkbox" ${attributeIf(filter.types.includes(type), "checked")}
+          data-action="toggle-type" data-row="${row}" data-type="${type}">
         <span class="t-${type}">${type}</span>
       </label>
     `,
@@ -316,10 +380,10 @@ function renderTypeFilterRow(filter, i) {
     .join("");
 
   return `
-    ${i > 0 ? "<small>AND</small>" : ""}
+    ${separatorLabel(row, "AND")}
     <div class="filter-row">
-      <select onchange="typeFilters[${i}].mode = this.value">${modeOptions}</select>
-      <button onclick="typeFilters.splice(${i},1);renderTypeRows()">x</button>
+      <select aria-label="effectiveness" data-action="set-mode" data-row="${row}">${modeOptions}</select>
+      <button data-action="remove-row" data-row="${row}">x</button>
       <div class="type-grid">${typeCheckboxes}</div>
     </div>
   `;
@@ -338,6 +402,11 @@ function addStat() {
   renderStats();
 }
 
+function removeStat(row) {
+  statFilters.splice(row, 1);
+  renderStats();
+}
+
 const STAT_CHOICES = [
   "id",
   "hp",
@@ -350,22 +419,24 @@ const STAT_CHOICES = [
 ];
 const OP_CHOICES = [">", ">=", "<", "<=", "="];
 
-function renderStatFilterRow(f, i) {
+function renderStatFilterRow(filter, row) {
   const statOptions = STAT_CHOICES.map(
-    (c) => `<option ${c === f.stat ? "selected" : ""}>${c}</option>`,
+    (choice) =>
+      `<option ${attributeIf(choice === filter.stat, "selected")}>${choice}</option>`,
   ).join("");
   const opOptions = OP_CHOICES.map(
-    (c) => `<option ${c === f.op ? "selected" : ""}>${c}</option>`,
+    (choice) =>
+      `<option ${attributeIf(choice === filter.op, "selected")}>${choice}</option>`,
   ).join("");
 
   return `
-    ${i > 0 ? "<small>AND</small>" : ""}
+    ${separatorLabel(row, "AND")}
     <div class="filter-row">
-      <select onchange="statFilters[${i}].stat = this.value">${statOptions}</select>
-      <select onchange="statFilters[${i}].op = this.value">${opOptions}</select>
-      <input type="text" value="${f.val}" size="5"
-        onchange="statFilters[${i}].val = parseInt(this.value) || 0">
-      <button onclick="statFilters.splice(${i},1);renderStats()">x</button>
+      <select aria-label="stat" data-action="set-stat" data-row="${row}">${statOptions}</select>
+      <select aria-label="comparison" data-action="set-op" data-row="${row}">${opOptions}</select>
+      <input type="text" inputmode="numeric" value="${filter.val}" size="5" aria-label="stat value"
+        data-action="set-value" data-row="${row}">
+      <button data-action="remove-row" data-row="${row}">x</button>
     </div>
   `;
 }
@@ -388,6 +459,7 @@ function renderStats() {
 //   ?gen=5                        generation context (omitted when current)
 //   &name=includes:mega,mega-x    name includes "mega" OR "mega-x"
 //   &name=excludes:gmax           AND name excludes "gmax"
+//   &name=is:mew                  AND name is exactly "mew" (not mewtwo)
 //   &ptype=is:fire,dragon         AND pokemon type is fire OR dragon
 //   &moves=thunderbolt.stab,discharge.stab  AND knows thunderbolt OR discharge (with STAB)
 //   &moves=will-o-wisp            AND knows will-o-wisp (no STAB required)
@@ -397,7 +469,7 @@ function renderStats() {
 //   &stat=speed.gt.80             AND speed > 80
 //   &stat=hp.gte.100              AND hp >= 100
 //   &sort=spatk.desc
-//   &filter=vgc-reg-ma
+//   &filter=original-151
 //   &format=2026-04:gen9vgc2026regma-0
 
 const OP_TO_PARAM = {
@@ -409,6 +481,20 @@ const OP_TO_PARAM = {
 };
 const PARAM_TO_OP = { gt: ">", gte: ">=", lt: "<", lte: "<=", eq: "=" };
 const STAB_SUFFIX = ".stab";
+
+const NAME_MODES = ["includes", "excludes", "is"];
+const POKEMON_TYPE_MODES = ["is", "is-not"];
+const TYPE_EFFECTIVENESS_MODES = TYPE_MODES.map((mode) => mode.value);
+
+// Returns value if it is one of allowedValues, otherwise the first one (the default).
+// Used for modes read from a URL or typed command, so the form never holds a mode its
+// dropdown can't show.
+function allowedValueOrDefault(value, allowedValues) {
+  if (allowedValues.includes(value)) {
+    return value;
+  }
+  return allowedValues[0];
+}
 
 // Splits a "mode:val1,val2" string into its mode and values array.
 // Used by name, ptype, and etype filters which all share this format.
@@ -422,8 +508,9 @@ function parseModeValues(str) {
   return { mode, values };
 }
 
-// Saves all active filters into the URL query string.
-function pushFiltersToURL() {
+// Returns the URL params for everything currently set in the form.
+// Used for the share URL and for the command line.
+function searchParamsFromForm() {
   const params = new URLSearchParams();
 
   // Generation context (omitted when no generation mechanics are active)
@@ -432,27 +519,30 @@ function pushFiltersToURL() {
   }
 
   // Name filters
-  for (const f of nameFilters) {
-    const texts = f.texts.filter((t) => t.trim() !== "");
+  // Entries are trimmed, so a stray space can't end up inside the command line.
+  for (const filter of nameFilters) {
+    const texts = filter.texts
+      .map((text) => text.trim())
+      .filter((text) => text !== "");
     if (texts.length > 0) {
-      params.append("name", f.mode + ":" + texts.join(","));
+      params.append("name", filter.mode + ":" + texts.join(","));
     }
   }
 
   // Pokemon type filters
-  for (const f of pokemonTypeFilters) {
-    if (f.types.length > 0) {
-      params.append("ptype", f.mode + ":" + f.types.join(","));
+  for (const filter of pokemonTypeFilters) {
+    if (filter.types.length > 0) {
+      params.append("ptype", filter.mode + ":" + filter.types.join(","));
     }
   }
 
   // Move groups
-  for (const g of moveGroups) {
+  for (const group of moveGroups) {
     const entries = [];
-    for (const m of g.moves) {
-      if (m.name.trim() !== "") {
-        let entry = m.name.trim();
-        if (m.stab) {
+    for (const move of group.moves) {
+      if (move.name.trim() !== "") {
+        let entry = move.name.trim();
+        if (move.stab) {
           entry = entry + STAB_SUFFIX;
         }
         entries.push(entry);
@@ -464,21 +554,26 @@ function pushFiltersToURL() {
   }
 
   // Ability filter
-  const activeAbilities = abilityFilter.filter((a) => a.trim() !== "");
+  const activeAbilities = abilityFilter
+    .map((ability) => ability.trim())
+    .filter((ability) => ability !== "");
   if (activeAbilities.length > 0) {
     params.set("ability", activeAbilities.join(","));
   }
 
   // Type effectiveness filters
-  for (const f of typeFilters) {
-    if (f.types.length > 0) {
-      params.append("etype", f.mode + ":" + f.types.join(","));
+  for (const filter of typeFilters) {
+    if (filter.types.length > 0) {
+      params.append("etype", filter.mode + ":" + filter.types.join(","));
     }
   }
 
   // Stat filters
-  for (const f of statFilters) {
-    params.append("stat", f.stat + "." + OP_TO_PARAM[f.op] + "." + f.val);
+  for (const filter of statFilters) {
+    params.append(
+      "stat",
+      filter.stat + "." + OP_TO_PARAM[filter.op] + "." + filter.val,
+    );
   }
 
   // Sort: only saved when not the default (id, asc)
@@ -493,39 +588,64 @@ function pushFiltersToURL() {
     params.append("filter", id);
   }
 
-  // Smogon usage format
-  if (usageYearMonth && usageFormatId) {
-    params.set("format", usageYearMonth + ":" + usageFormatId);
+  // Smogon usage format (as chosen in the dropdowns)
+  const formatParam = selectedFormatParam();
+  if (formatParam !== "") {
+    params.set("format", formatParam);
   }
 
-  setURLParams(params);
+  return params;
 }
 
-function loadFiltersFromURL() {
-  const params = new URLSearchParams(window.location.search);
+// Saves all active filters into the URL query string and the command line.
+function pushFiltersToURL() {
+  const params = searchParamsFromForm();
+  setURLParams(params);
+  showCommand(params);
+}
 
-  if (params.toString() === "") {
-    reset();
-    return;
+// Restores the sort dropdowns from the "sort" URL param (e.g. "spatk.desc").
+function loadSortFromURL(sortParam) {
+  const sortStatSelect = document.getElementById("sort-stat");
+  const sortDirSelect = document.getElementById("sort-dir");
+  sortStatSelect.value = "id";
+  sortDirSelect.value = "asc";
+
+  if (sortParam) {
+    const lastDot = sortParam.lastIndexOf(".");
+    if (lastDot !== -1) {
+      sortStatSelect.value = sortParam.slice(0, lastDot);
+      sortDirSelect.value = sortParam.slice(lastDot + 1);
+    }
   }
 
+  // Setting a <select> to a value it has no option for leaves it empty,
+  // so fall back to the defaults for anything unrecognized.
+  if (sortStatSelect.value === "") {
+    sortStatSelect.value = "id";
+  }
+  if (sortDirSelect.value === "") {
+    sortDirSelect.value = "asc";
+  }
+}
+
+// Fills in the form from URL params (from the page URL or a typed command).
+// Anything not in the params goes back to its default, so the form shows exactly what
+// the params describe. The filter sets and the Smogon format need loaded data, so they
+// are handled separately (loadFilterSetsFromParams and restoreFormatParam).
+function loadFormFromParams(params) {
   // Generation context
-  const genParam = params.get("gen");
-  if (genParam) {
-    selectedGen = parseInt(genParam) || 0;
-  } else {
-    selectedGen = 0;
-  }
-  const genSelect = document.getElementById("gen-select");
-  if (genSelect) {
-    genSelect.value = selectedGen || "";
-  }
+  selectedGen = parseGen(params.get("gen"));
+  setGenSelectValue(selectedGen);
 
   nameFilters = [];
   for (const row of params.getAll("name")) {
     const parsed = parseModeValues(row);
     if (parsed) {
-      nameFilters.push({ mode: parsed.mode, texts: parsed.values });
+      nameFilters.push({
+        mode: allowedValueOrDefault(parsed.mode, NAME_MODES),
+        texts: parsed.values,
+      });
     }
   }
 
@@ -533,7 +653,10 @@ function loadFiltersFromURL() {
   for (const row of params.getAll("ptype")) {
     const parsed = parseModeValues(row);
     if (parsed) {
-      pokemonTypeFilters.push({ mode: parsed.mode, types: parsed.values });
+      pokemonTypeFilters.push({
+        mode: allowedValueOrDefault(parsed.mode, POKEMON_TYPE_MODES),
+        types: parsed.values,
+      });
     }
   }
 
@@ -566,7 +689,10 @@ function loadFiltersFromURL() {
   for (const row of params.getAll("etype")) {
     const parsed = parseModeValues(row);
     if (parsed) {
-      typeFilters.push({ mode: parsed.mode, types: parsed.values });
+      typeFilters.push({
+        mode: allowedValueOrDefault(parsed.mode, TYPE_EFFECTIVENESS_MODES),
+        types: parsed.values,
+      });
     }
   }
 
@@ -575,26 +701,18 @@ function loadFiltersFromURL() {
     const parts = entry.split(".");
     const stat = parts[0];
     const opParam = parts[1];
-    const valStr = parts[2];
+    const valueText = parts[2];
     if (!STAT_CHOICES.includes(stat)) {
       continue;
     }
-    const op = PARAM_TO_OP[opParam] || ">";
-    const val = parseInt(valStr) || 0;
-    statFilters.push({ stat, op, val });
+    let op = PARAM_TO_OP[opParam];
+    if (op === undefined) {
+      op = ">";
+    }
+    statFilters.push({ stat, op, val: parseIntOrZero(valueText) });
   }
 
-  // Sort
-  document.getElementById("sort-stat").value = "id";
-  document.getElementById("sort-dir").value = "asc";
-  const sortParam = params.get("sort");
-  if (sortParam) {
-    const lastDot = sortParam.lastIndexOf(".");
-    if (lastDot !== -1) {
-      document.getElementById("sort-stat").value = sortParam.slice(0, lastDot);
-      document.getElementById("sort-dir").value = sortParam.slice(lastDot + 1);
-    }
-  }
+  loadSortFromURL(params.get("sort"));
 
   // Prune any types from state that don't exist in the restored gen, then render.
   pruneTypesForGen(selectedGen);
@@ -609,8 +727,83 @@ function loadFiltersFromURL() {
 
 // Query
 
+// The value a result is sorted by. Pokémon without usage data sort as 0%.
+function sortValue(result, sortStat) {
+  if (sortStat === "usage") {
+    const percent = usagePercentFor(result.pokemon);
+    if (percent === null) {
+      return 0;
+    }
+    return percent;
+  }
+  return statValue(result.genPokemon, sortStat);
+}
+
+// Returns true if the move (by its generation bitmask) can be learned.
+// With no generation selected, any generation counts.
+function isMoveLearnable(genBits, gen) {
+  if (gen) {
+    return moveAvailableInGen(genBits, gen);
+  }
+  return genBits !== 0;
+}
+
+// "is" needs the whole name to match. "includes" and "excludes" look for the text
+// anywhere in the name.
+function nameMatchesText(fullName, text, mode) {
+  if (mode === "is") {
+    return fullName === text;
+  }
+  return fullName.includes(text);
+}
+
+function matchesStatFilter(value, filter) {
+  if (filter.op === ">") {
+    return value > filter.val;
+  }
+  if (filter.op === ">=") {
+    return value >= filter.val;
+  }
+  if (filter.op === "<") {
+    return value < filter.val;
+  }
+  if (filter.op === "<=") {
+    return value <= filter.val;
+  }
+  if (filter.op === "=") {
+    return value === filter.val;
+  }
+  return true;
+}
+
+function matchesTypeEffectivenessMode(effectiveness, mode) {
+  if (mode === "resists") {
+    return effectiveness <= 0.5;
+  }
+  if (mode === "xresists") {
+    return effectiveness <= 0.25;
+  }
+  if (mode === "immune") {
+    return effectiveness === 0;
+  }
+  if (mode === "weak") {
+    return effectiveness >= 2;
+  }
+  if (mode === "not-weak") {
+    return effectiveness < 2;
+  }
+  return true;
+}
+
 async function runQuery() {
-  if (!isReady) return;
+  let notReadyMessage = dataNotReadyMessage();
+  if (notReadyMessage === "") {
+    notReadyMessage = formatNotReadyMessage();
+  }
+  if (notReadyMessage !== "") {
+    alert(notReadyMessage);
+    return;
+  }
 
   const gen = selectedGen;
 
@@ -626,37 +819,28 @@ async function runQuery() {
   const badAbilities = unknownAbilityNames(normalizedAbilities);
 
   // Moves that exist but weren't learnable by any pokemon in the selected gen.
-  let movesNotInGen = [];
-  if (gen) {
-    movesNotInGen = allMoveNames.filter(
-      (name) =>
-        !badMoves.includes(name) &&
-        !Object.values(pokemonDatabase).some((p) =>
-          moveAvailableInGen(p.moves[name] ?? 0, gen),
-        ),
-    );
-  }
+  const missingMoves = movesNotInGen(allMoveNames, gen);
 
   const issues = [];
-  if (badMoves.length) {
+  if (badMoves.length > 0) {
     issues.push("unknown moves: " + badMoves.join(", "));
   }
-  if (badAbilities.length) {
+  if (badAbilities.length > 0) {
     issues.push("unknown abilities: " + badAbilities.join(", "));
   }
   if (gen && gen <= 2 && normalizedAbilities.length > 0) {
     issues.push("abilities did not exist until gen 3");
   }
-  if (movesNotInGen.length) {
-    issues.push(`move not in ${genLabel(gen)}: ` + movesNotInGen.join(", "));
+  if (missingMoves.length > 0) {
+    issues.push(`move not in ${genLabel(gen)}: ` + missingMoves.join(", "));
   }
-  if (issues.length) {
+  if (issues.length > 0) {
     alert(issues.join("\n"));
     return;
   }
 
   const unloadedFilters = [...selectedFilters].filter(
-    (id) => !FILTER_DATA[id]?.pokemon,
+    (id) => FILTER_DATA[id] === undefined || !FILTER_DATA[id].pokemon,
   );
   if (unloadedFilters.length > 0) {
     alert("filter not yet loaded, please try again");
@@ -664,10 +848,18 @@ async function runQuery() {
   }
 
   // Fetch move types for STAB checking only for known moves (unknown already rejected above).
+  // A move entered twice is fetched once.
+  const formBeforeFetch = searchParamsFromForm().toString();
   try {
-    await Promise.all(allMoveNames.map(cacheMoveType));
-  } catch (e) {
-    alert("failed to fetch move type data: " + e.message);
+    await Promise.all(Array.from(new Set(allMoveNames)).map(cacheMoveData));
+  } catch (error) {
+    alert("failed to fetch move type data: " + error.message);
+    return;
+  }
+  // The checks above were for the form as it was before the fetch. If it was changed
+  // meanwhile (or the query was run again with other choices), stop: running again
+  // checks the new form, and an older run must not replace newer results.
+  if (searchParamsFromForm().toString() !== formBeforeFetch) {
     return;
   }
 
@@ -680,7 +872,7 @@ async function runQuery() {
           return { name, stab: move.stab, type: cachedMoveTypes[name] || null };
         }),
     )
-    .filter((g) => g.length > 0);
+    .filter((group) => group.length > 0);
 
   // P1: cheap filters: narrow the list without type matchup math.
   const candidates = Object.values(pokemonDatabase).filter((pokemon) => {
@@ -691,64 +883,70 @@ async function runQuery() {
     const fullName = pokeapiName(pokemon);
 
     // When a Smogon usage format is selected, restrict to Pokemon present in that data.
-    if (usageMap !== null && !usageMap.has(fullName)) return false;
+    if (usageMap !== null && !usageMap.has(fullName)) {
+      return false;
+    }
 
     // Resolve types and abilities for the selected gen so all filters below
     // operate on what the pokemon actually was in that generation.
     const genTypes = pokemonTypesForGen(pokemon, gen);
     const genAbilities = pokemonAbilitiesForGen(pokemon, gen);
 
-    for (const f of nameFilters) {
-      const activeTexts = f.texts.map(normalizeSlug).filter(Boolean);
+    for (const filter of nameFilters) {
+      const activeTexts = filter.texts.map(normalizeSlug).filter(Boolean);
       if (activeTexts.length === 0) {
         continue;
       }
-      const hasMatch = activeTexts.some((text) => fullName.includes(text));
-      if (f.mode === "includes" && !hasMatch) {
-        return false;
-      }
-      if (f.mode === "excludes" && hasMatch) {
+      const hasMatch = activeTexts.some((text) =>
+        nameMatchesText(fullName, text, filter.mode),
+      );
+      if (filter.mode === "excludes") {
+        if (hasMatch) {
+          return false;
+        }
+      } else if (!hasMatch) {
         return false;
       }
     }
 
-    for (const f of pokemonTypeFilters) {
-      if (f.types.length === 0) {
+    for (const filter of pokemonTypeFilters) {
+      if (filter.types.length === 0) {
         continue;
       }
-      const hasAny = f.types.some((t) => genTypes.includes(t));
-      if (f.mode === "is" && !hasAny) {
+      const hasAny = filter.types.some((type) => genTypes.includes(type));
+      if (filter.mode === "is" && !hasAny) {
         return false;
       }
-      if (f.mode === "is-not" && hasAny) {
+      if (filter.mode === "is-not" && hasAny) {
         return false;
       }
     }
 
     if (normalizedAbilities.length > 0) {
-      if (!normalizedAbilities.some((a) => genAbilities.includes(a))) {
+      const hasAnyAbility = normalizedAbilities.some((ability) =>
+        genAbilities.includes(ability),
+      );
+      if (!hasAnyAbility) {
         return false;
       }
     }
 
-    for (const regId of selectedFilters) {
-      if (!FILTER_DATA[regId].pokemon.has(fullName)) return false;
+    for (const filterId of selectedFilters) {
+      if (!FILTER_DATA[filterId].pokemon.has(fullName)) {
+        return false;
+      }
     }
 
     for (const group of normalizedMoveGroups) {
       const groupMatches = group.some((move) => {
-        const genBits = pokemon.moves[move.name] ?? 0;
-        let moveKnown;
-        if (gen) {
-          moveKnown = moveAvailableInGen(genBits, gen);
-        } else {
-          moveKnown = genBits !== 0;
-        }
-        if (!moveKnown) {
+        const genBits = moveGenBits(pokemon, move.name);
+        if (!isMoveLearnable(genBits, gen)) {
           return false;
         }
-        if (move.stab && (!move.type || !genTypes.includes(move.type))) {
-          return false;
+        if (move.stab) {
+          if (!move.type || !genTypes.includes(move.type)) {
+            return false;
+          }
         }
         return true;
       });
@@ -766,8 +964,8 @@ async function runQuery() {
       const genPokemon = pokemonForGen(pokemon, gen);
       let abilities = genPokemon.abilities;
       if (normalizedAbilities.length > 0) {
-        abilities = genPokemon.abilities.filter((a) =>
-          normalizedAbilities.includes(a),
+        abilities = genPokemon.abilities.filter((ability) =>
+          normalizedAbilities.includes(ability),
         );
       }
       return {
@@ -784,39 +982,15 @@ async function runQuery() {
             withAbilityFiltered,
             gen,
           );
-          if (filter.mode === "resists" && effectiveness > 0.5) {
-            return false;
-          }
-          if (filter.mode === "xresists" && effectiveness > 0.25) {
-            return false;
-          }
-          if (filter.mode === "immune" && effectiveness !== 0) {
-            return false;
-          }
-          if (filter.mode === "weak" && effectiveness < 2) {
-            return false;
-          }
-          if (filter.mode === "not-weak" && effectiveness >= 2) {
+          if (!matchesTypeEffectivenessMode(effectiveness, filter.mode)) {
             return false;
           }
         }
       }
 
-      for (const f of statFilters) {
-        const v = statValue(genPokemon, f.stat);
-        if (f.op === ">" && !(v > f.val)) {
-          return false;
-        }
-        if (f.op === ">=" && !(v >= f.val)) {
-          return false;
-        }
-        if (f.op === "<" && !(v < f.val)) {
-          return false;
-        }
-        if (f.op === "<=" && !(v <= f.val)) {
-          return false;
-        }
-        if (f.op === "=" && v !== f.val) {
+      for (const filter of statFilters) {
+        const value = statValue(genPokemon, filter.stat);
+        if (!matchesStatFilter(value, filter)) {
           return false;
         }
       }
@@ -826,16 +1000,13 @@ async function runQuery() {
 
   const sortStat = document.getElementById("sort-stat").value;
   const sortDir = document.getElementById("sort-dir").value;
-  results.sort((a, b) => {
-    let valA, valB;
-    if (sortStat === "usage") {
-      valA = usageMap ? (usageMap.get(pokeapiName(a.pokemon)) ?? 0) : 0;
-      valB = usageMap ? (usageMap.get(pokeapiName(b.pokemon)) ?? 0) : 0;
-    } else {
-      valA = statValue(a.genPokemon, sortStat);
-      valB = statValue(b.genPokemon, sortStat);
+  results.sort(function (a, b) {
+    const valueA = sortValue(a, sortStat);
+    const valueB = sortValue(b, sortStat);
+    if (sortDir === "asc") {
+      return valueA - valueB;
     }
-    return sortDir === "asc" ? valA - valB : valB - valA;
+    return valueB - valueA;
   });
 
   pushFiltersToURL();
@@ -852,16 +1023,58 @@ function compactType(type, pokemon, gen) {
   return `<span class="ct t-${type}">${TYPE_SHORT[type]}${star}</span>`;
 }
 
+// Abilities column: * marks abilities that change matchups. Bold marks the abilities
+// selected in the ability filter, or (with no ability filter) the matchup-changing ones.
+function renderAbilitiesCell(abilities, normalizedAbilities, gen) {
+  return abilities
+    .map((ability) => {
+      const affectsMatchup = abilityAffectsMatchups(ability, gen);
+      let star = "";
+      if (affectsMatchup) {
+        star = "*";
+      }
+
+      let bold;
+      if (normalizedAbilities.length > 0) {
+        bold = normalizedAbilities.includes(ability);
+      } else {
+        bold = affectsMatchup;
+      }
+
+      if (bold) {
+        return `<b>${escapeHTML(ability)}${star}</b>`;
+      }
+      return `${escapeHTML(ability)}${star}`;
+    })
+    .join(", ");
+}
+
+function renderUsageCell(pokemon) {
+  const percent = usagePercentFor(pokemon);
+  if (percent === null) {
+    return `<td class="sv">-</td>`;
+  }
+  return `<td class="sv">${percent.toFixed(2)}%</td>`;
+}
+
 function renderResults(results, sortStat, sortDir, normalizedAbilities, gen) {
   document.getElementById("result-count").textContent =
     `${results.length} result(s)`;
 
-  document.querySelectorAll("#results-table th").forEach((th) => {
-    th.className = "";
-  });
+  // The sorted column shows ^ or v (sort-asc / sort-desc classes), and tells screen
+  // readers through aria-sort.
+  for (const th of document.querySelectorAll("#results-table th")) {
+    th.classList.remove("sort-asc", "sort-desc");
+    th.removeAttribute("aria-sort");
+  }
   const sortTh = document.getElementById("th-" + sortStat);
   if (sortTh) {
-    sortTh.className = "sort-" + sortDir;
+    sortTh.classList.add("sort-" + sortDir);
+    if (sortDir === "asc") {
+      sortTh.setAttribute("aria-sort", "ascending");
+    } else {
+      sortTh.setAttribute("aria-sort", "descending");
+    }
   }
 
   if (results.length === 0) {
@@ -873,41 +1086,20 @@ function renderResults(results, sortStat, sortDir, normalizedAbilities, gen) {
   document.getElementById("results-body").innerHTML = results
     .map(({ pokemon, genPokemon, withAbilityFiltered }) => {
       const matchupGroups = typeMatchups(withAbilityFiltered, gen);
-      const col = (types) =>
-        types.map((t) => compactType(t, withAbilityFiltered, gen)).join(" ");
 
-      const abilities = genPokemon.abilities
-        .map((ability) => {
-          const affectsMatchup = TYPE_MATCHUP_ABILITIES.has(ability);
-          let star = "";
-          if (affectsMatchup) {
-            star = "*";
-          }
-          // Bold = actively selected; fall back to bolding matchup-modifying abilities when no filter is set
-          let bold;
-          if (normalizedAbilities.length > 0) {
-            bold = normalizedAbilities.includes(ability);
-          } else {
-            bold = affectsMatchup;
-          }
-          if (bold) {
-            return `<b>${escapeHTML(ability)}${star}</b>`;
-          }
-          return `${escapeHTML(ability)}${star}`;
-        })
-        .join(", ");
-
-      const usagePct = usageMap
-        ? (usageMap.get(pokeapiName(pokemon)) ?? null)
-        : null;
-      const usageCell = `<td class="sv">${usagePct !== null ? usagePct.toFixed(2) + "%" : "-"}</td>`;
+      function matchupCell(types) {
+        const compactTypes = types.map((type) =>
+          compactType(type, withAbilityFiltered, gen),
+        );
+        return `<td>${compactTypes.join(" ")}</td>`;
+      }
 
       return `<tr>
         <td class="dex">${pokemon.id}</td>
-        <td>${escapeHTML(pokemon.baseName)}</td>
+        <td class="name-col sticky-col">${spriteImage(pokemon)}${escapeHTML(pokemon.baseName)}</td>
         <td class="form-col">${escapeHTML(pokemon.form)}</td>
         <td>${genPokemon.types.map(typeBadge).join("")}</td>
-        <td class="form-col">${abilities}</td>
+        <td class="form-col">${renderAbilitiesCell(genPokemon.abilities, normalizedAbilities, gen)}</td>
         <td class="sv">${genPokemon.stats.hp}</td>
         <td class="sv">${genPokemon.stats.atk}</td>
         <td class="sv">${genPokemon.stats.def}</td>
@@ -915,28 +1107,39 @@ function renderResults(results, sortStat, sortDir, normalizedAbilities, gen) {
         <td class="sv">${genPokemon.stats.spdef}</td>
         <td class="sv">${genPokemon.stats.speed}</td>
         <td class="sv">${bst(genPokemon)}</td>
-        ${usageCell}
-        <td>${col(matchupGroups.immune)}</td>
-        <td>${col(matchupGroups.quarter)}</td>
-        <td>${col(matchupGroups.half)}</td>
-        <td>${col(matchupGroups.double)}</td>
-        <td>${col(matchupGroups.quad)}</td>
+        ${renderUsageCell(pokemon)}
+        ${matchupCell(matchupGroups.immune)}
+        ${matchupCell(matchupGroups.quarter)}
+        ${matchupCell(matchupGroups.half)}
+        ${matchupCell(matchupGroups.double)}
+        ${matchupCell(matchupGroups.quad)}
       </tr>`;
     })
     .join("");
 }
 
+// Shows a message in place of the results, e.g. "run a query to see result(s)".
+function showResultsMessage(message) {
+  document.getElementById("result-count").textContent = "";
+  document.getElementById("results-body").innerHTML =
+    `<tr><td colspan="${RESULT_COLS}">${escapeHTML(message)}</td></tr>`;
+}
+
+// Clicking the column already sorted by flips the direction;
+// clicking a different column sorts by it, highest first.
 function sortBy(stat) {
-  if (document.getElementById("sort-stat").value === stat) {
-    const current = document.getElementById("sort-dir").value;
-    if (current === "desc") {
-      document.getElementById("sort-dir").value = "asc";
+  const sortStatSelect = document.getElementById("sort-stat");
+  const sortDirSelect = document.getElementById("sort-dir");
+
+  if (sortStatSelect.value === stat) {
+    if (sortDirSelect.value === "desc") {
+      sortDirSelect.value = "asc";
     } else {
-      document.getElementById("sort-dir").value = "desc";
+      sortDirSelect.value = "desc";
     }
   } else {
-    document.getElementById("sort-stat").value = stat;
-    document.getElementById("sort-dir").value = "desc";
+    sortStatSelect.value = stat;
+    sortDirSelect.value = "desc";
   }
   runQuery();
 }
@@ -960,12 +1163,10 @@ function reset() {
   renderAbilities();
   selectedFilters = new Set();
   renderFilterSets();
-  document.getElementById("gen-select").value = "";
+  setGenSelectValue(0);
   document.getElementById("sort-stat").value = "id";
   document.getElementById("sort-dir").value = "asc";
-  document.getElementById("result-count").textContent = "";
-  document.getElementById("results-body").innerHTML =
-    `<tr><td colspan="${RESULT_COLS}">run a query to see result(s)</td></tr>`;
+  showResultsMessage("run a query to see result(s)");
   clearURLParams();
 }
 
@@ -973,7 +1174,7 @@ function loadExample() {
   reset();
 
   selectedGen = CHAMPIONS_GEN;
-  document.getElementById("gen-select").value = CHAMPIONS_GEN;
+  setGenSelectValue(CHAMPIONS_GEN);
 
   moveGroups = [
     {
@@ -996,41 +1197,269 @@ function loadExample() {
   document.getElementById("sort-dir").value = "desc";
 }
 
+// Event wiring
+// Static controls get their listeners here. The rows rendered above use data-action
+// attributes, handled through bindActions() (see "Event delegation" in shared.js).
+
+function bindStaticControls() {
+  const genSelect = document.getElementById("gen-select");
+  genSelect.addEventListener("change", function () {
+    onGenChange(genSelect.value);
+  });
+
+  bindClick("add-name-row", addNameFilter);
+  bindClick("add-pokemon-type-row", addPokemonTypeRow);
+  bindClick("add-move-row", addMoveRow);
+  bindClick("add-type-row", addTypeRow);
+  bindClick("add-ability", addAbility);
+  bindClick("add-stat-row", addStat);
+
+  bindClick("run-button", runQuery);
+  bindClick("reset-button", reset);
+  bindClick("example-button", loadExample);
+  bindClick("refresh-button", refreshData);
+
+  bindShareButton(searchParamsFromForm);
+
+  const tableHead = document.querySelector("#results-table thead");
+  tableHead.addEventListener("click", function (event) {
+    const sortButton = event.target.closest("button[data-sort]");
+    if (sortButton !== null) {
+      sortBy(sortButton.dataset.sort);
+    }
+  });
+}
+
+function bindRowActions() {
+  bindActions(document.getElementById("name-rows"), {
+    "set-mode": function (element, row) {
+      nameFilters[row].mode = element.value;
+    },
+    "set-text": function (element, row, item) {
+      nameFilters[row].texts[item] = element.value;
+    },
+    "add-text": function (element, row) {
+      addTextToNameFilter(row);
+    },
+    "remove-text": function (element, row, item) {
+      removeTextFromNameFilter(row, item);
+    },
+    "remove-row": function (element, row) {
+      removeNameFilterRow(row);
+    },
+  });
+
+  bindActions(document.getElementById("pokemon-type-rows"), {
+    "set-mode": function (element, row) {
+      pokemonTypeFilters[row].mode = element.value;
+    },
+    "set-type": function (element, row, item) {
+      pokemonTypeFilters[row].types[item] = element.value;
+    },
+    "add-type": function (element, row) {
+      addTypeToPokemonTypeRow(row);
+    },
+    "remove-type": function (element, row, item) {
+      removeTypeFromPokemonTypeRow(row, item);
+    },
+    "remove-row": function (element, row) {
+      removePokemonTypeRow(row);
+    },
+  });
+
+  bindActions(document.getElementById("move-rows"), {
+    "set-move": function (element, row, item) {
+      moveGroups[row].moves[item].name = element.value;
+    },
+    "set-stab": function (element, row, item) {
+      moveGroups[row].moves[item].stab = element.checked;
+    },
+    "add-move": function (element, row) {
+      addMoveToGroup(row);
+    },
+    "remove-move": function (element, row, item) {
+      removeMoveFromGroup(row, item);
+    },
+    "remove-row": function (element, row) {
+      removeMoveRow(row);
+    },
+  });
+
+  bindActions(document.getElementById("type-rows"), {
+    "set-mode": function (element, row) {
+      typeFilters[row].mode = element.value;
+    },
+    "toggle-type": function (element, row) {
+      toggleType(row, element.dataset.type, element.checked);
+    },
+    "remove-row": function (element, row) {
+      removeTypeRow(row);
+    },
+  });
+
+  bindActions(document.getElementById("ability-rows"), {
+    "set-ability": function (element, row, item) {
+      abilityFilter[item] = element.value;
+    },
+    "remove-ability": function (element, row, item) {
+      removeAbility(item);
+    },
+  });
+
+  bindActions(document.getElementById("stat-rows"), {
+    "set-stat": function (element, row) {
+      statFilters[row].stat = element.value;
+    },
+    "set-op": function (element, row) {
+      statFilters[row].op = element.value;
+    },
+    "set-value": function (element, row) {
+      statFilters[row].val = parseIntOrZero(element.value);
+    },
+    "remove-row": function (element, row) {
+      removeStat(row);
+    },
+  });
+
+  bindActions(document.getElementById("filter-rows"), {
+    "toggle-filter": function (element) {
+      onFilterToggle(element.value, element.checked);
+    },
+  });
+}
+
+// Command line (see "Command line" in shared.js)
+
+const SEARCH_COMMAND_KEYS = [
+  "gen",
+  "name",
+  "ptype",
+  "moves",
+  "ability",
+  "etype",
+  "stat",
+  "sort",
+  "filter",
+  "format",
+];
+
+// Ticks the filter sets listed in the "filter" params (unknown ids are ignored).
+function loadFilterSetsFromParams(params) {
+  selectedFilters = new Set();
+  for (const filterId of params.getAll("filter")) {
+    if (FILTER_DATA[filterId]) {
+      selectedFilters.add(filterId);
+    }
+  }
+  renderFilterSets();
+}
+
+// While a command is being typed: copy it into the form, without running it.
+function previewSearchCommand(params) {
+  loadFormFromParams(params);
+  loadFilterSetsFromParams(params);
+  previewFormatParam(params.get("format"));
+}
+
+// Lists the filter sets and Smogon format that the params asked for but that could not be
+// selected: unknown ids, a month Smogon doesn't list, or data that failed to load.
+function unrestoredParams(params) {
+  const missing = [];
+  for (const filterId of params.getAll("filter")) {
+    if (!selectedFilters.has(filterId)) {
+      missing.push("--filter " + filterId);
+    }
+  }
+  const formatOption = unrestoredFormatOption(params);
+  if (formatOption !== "") {
+    missing.push(formatOption);
+  }
+  return missing;
+}
+
+// Runs the query for a shared link or a typed command, then says if any part of it
+// was left out (running the query rewrites the command, so this has to come after).
+async function runRestoredQuery(params) {
+  await runQuery();
+  showLeftOutOptions(unrestoredParams(params));
+}
+
+// When Enter is pressed: copy the command into the form, wait for the filter sets and
+// the Smogon format to load, then run the query.
+async function runSearchCommand(params) {
+  const restoreNumber = startRestore();
+  loadFormFromParams(params);
+  // The filter sets and the month list may still be loading (the Pokémon data can come
+  // from the cache much sooner). Both promises always resolve, even when loading fails.
+  await filtersReady;
+  await formatMonthsReady;
+  if (!isLatestRestore(restoreNumber)) {
+    return;
+  }
+  loadFilterSetsFromParams(params);
+  await restoreFormatParam(params.get("format"));
+  if (!isLatestRestore(restoreNumber)) {
+    return;
+  }
+  await runRestoredQuery(params);
+}
+
 // Init
 
+bindStaticControls();
+bindRowActions();
 bindEnterKey(runQuery);
+bindFormToCommand(searchParamsFromForm);
+bindCommandInput(SEARCH_COMMAND_KEYS, previewSearchCommand, runSearchCommand);
 
-// Render filter UI immediately (shows "loading..." until filtersReady resolves)
-loadFiltersFromURL();
-filtersReady.then(() => renderFilterSets());
+// Fill in the form and the command line from the page URL straight away. Parameters the
+// page doesn't use (such as tracking ids added by other sites) are ignored. The filter
+// sets show "loading..." until filtersReady resolves. The command shows the whole link
+// (including its filter sets and format, which can only be selected once loaded).
+const initialParams = knownParams(
+  new URLSearchParams(window.location.search),
+  SEARCH_COMMAND_KEYS,
+);
+if (initialParams.toString() === "") {
+  reset();
+} else {
+  loadFormFromParams(initialParams);
+  showCommand(initialParams);
+  showResultsMessage("loading...");
+}
+filtersReady.then(function () {
+  renderFilterSets();
+});
 
-// Once filters, pokemon data, and format months are all loaded, restore URL state and auto-run
+// When the page was opened from a shared link: once filters, pokemon data, and format
+// months are all loaded, restore the rest of the link (filter sets and Smogon format) and
+// run its query. Without a link there is nothing to restore, and any choices made while
+// the data was loading are left alone. A command run while waiting replaces the link.
+const linkRestoreNumber = startRestore();
 Promise.all([filtersReady, loadData(), formatMonthsReady])
-  .then(async () => {
-    const params = new URLSearchParams(window.location.search);
-
-    // Restore Smogon usage format if present in URL
-    const formatParam = params.get("format");
-    if (formatParam) {
-      const sep = formatParam.indexOf(":");
-      if (sep !== -1) {
-        await restoreFormat(
-          formatParam.slice(0, sep),
-          formatParam.slice(sep + 1),
-        );
-      }
+  .then(async function () {
+    if (!isReady) {
+      // The status bar already says what went wrong.
+      showResultsMessage(dataNotReadyMessage());
+      return;
     }
-
-    for (const reg of params.getAll("filter")) {
-      if (FILTER_DATA[reg]) {
-        selectedFilters.add(reg);
-      }
+    if (
+      initialParams.toString() === "" ||
+      !isLatestRestore(linkRestoreNumber)
+    ) {
+      return;
     }
-    renderFilterSets();
-    if (window.location.search) {
-      runQuery();
+    // Replaces "loading...", in case the link's query stops at a validation message.
+    showResultsMessage("run a query to see result(s)");
+    loadFilterSetsFromParams(initialParams);
+    if (initialParams.has("format")) {
+      await restoreFormatParam(initialParams.get("format"));
     }
+    if (!isLatestRestore(linkRestoreNumber)) {
+      return;
+    }
+    await runRestoredQuery(initialParams);
   })
-  .catch((e) => {
-    setStatus("error: " + e.message);
+  .catch(function (error) {
+    setStatus("error: " + error.message);
   });

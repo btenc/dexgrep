@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="See your Pokémon team's type coverage, and which Pokémon it can't hit. Import from Showdown or PokéPaste. Free and open source."
+    />
+    <title>DEXGREP: Pokémon Team Coverage Calculator</title>
+    <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+    <link rel="stylesheet" href="../style.css" />
+    <link rel="canonical" href="https://dexgrep.com/pages/coverage.html" />
+    <!-- Link previews (Discord, Reddit, X, iMessage, ...). The image is 1200x630. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="DEXGREP" />
+    <meta
+      property="og:title"
+      content="DEXGREP: Pokémon Team Coverage Calculator"
+    />
+    <meta
+      property="og:description"
+      content="See your Pokémon team's type coverage, and which Pokémon it can't hit. Import from Showdown or PokéPaste. Free and open source."
+    />
+    <meta property="og:url" content="https://dexgrep.com/pages/coverage.html" />
+    <meta
+      property="og:image"
+      content="https://dexgrep.com/assets/og-coverage.png"
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="DEXGREP Team Coverage Calculator, with a Garchomp sprite: your Pokémon team's type coverage, and which Pokémon it can't hit. Import from Showdown or PokéPaste."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body>
+    <noscript
+      >This site unfortunately relies heavily on JavaScript. Please enable it to
+      use DEXGREP.</noscript
+    >
+    <div id="site-header" data-sprites></div>
+    <h1 class="page-title">Pokémon Team Coverage Calculator</h1>
+
+    <fieldset>
+      <legend>
+        GENERATION MECHANICS (limits dex# and moves, applies historical types,
+        abilities, and type chart)
+      </legend>
+      <select id="gen-select" aria-label="generation">
+        <option value="">none</option>
+        <option value="1">gen 1 (RBY)</option>
+        <option value="2">gen 2 (GSC)</option>
+        <option value="3">gen 3 (RSE)</option>
+        <option value="4">gen 4 (DPP)</option>
+        <option value="5">gen 5 (BW)</option>
+        <option value="6">gen 6 (XY)</option>
+        <option value="7">gen 7 (SM)</option>
+        <option value="8">gen 8 (SwSh)</option>
+        <option value="9">gen 9 (SV)</option>
+        <!-- value 31 is CHAMPIONS_GEN in js/shared.js, not a real generation number -->
+        <option value="31">champions</option>
+      </select>
+    </fieldset>
+
+    <fieldset>
+      <legend>
+        FORMAT (SMOGON, optional)
+        <small
+          >only check the pokémon used in this format, most used first. the
+          number suffix is a minimum rating cutoff: -0 = all players</small
+        >
+      </legend>
+      <select id="format-month" aria-label="usage month">
+        <option value="">month</option>
+      </select>
+      <select id="format-id" aria-label="usage format">
+        <option value="">format</option>
+      </select>
+      <label
+        ><input type="checkbox" id="format-all-cutoffs" /> all suffix
+        options</label
+      >
+      <button id="format-clear">clear</button>
+
+      <small id="format-status" role="status"></small>
+    </fieldset>
+
+    <fieldset>
+      <legend>
+        ENTER TEAM (pokémon names are optional, status moves like protect are
+        ignored)
+      </legend>
+      <details class="import-team">
+        <summary>import a team from Showdown or PokéPaste</summary>
+        <textarea
+          id="import-text"
+          rows="8"
+          aria-label="team to import: Pokémon Showdown text, or a pokepast.es link"
+          placeholder="paste a team exported from Pokémon Showdown, or a pokepast.es link"
+          spellcheck="false"
+          autocomplete="off"
+          autocapitalize="none"
+          autocorrect="off"
+        ></textarea>
+        <button id="import-button" data-requires-data>import</button>
+        <small id="import-status" role="status"></small>
+      </details>
+      <div id="team-slots"></div>
+    </fieldset>
+
+    <div>
+      <button id="calculate-button" data-requires-data>
+        <b>calculate [enter]</b>
+      </button>
+      <button id="reset-button">reset</button>
+      <button id="example-button">example</button>
+      <button id="refresh-button">refresh data</button>
+      <button id="share-button">share</button>
+    </div>
+
+    <div class="command-line">
+      <span aria-hidden="true">$</span>
+      <input
+        type="text"
+        id="command-input"
+        aria-label="command"
+        placeholder="dexgrep --team garchomp:earthquake.rock-slide  (type a command and press enter)"
+        spellcheck="false"
+        autocomplete="off"
+        autocapitalize="none"
+        autocorrect="off"
+      />
+    </div>
+    <small id="command-error" class="error-text" role="status"></small>
+
+    <div id="coverage-output"></div>
+
+    <div id="site-footer"></div>
+
+    <script src="../js/shared.js"></script>
+    <script src="../js/format.js"></script>
+    <script src="../js/coverage.js"></script>
+    <script
+      data-goatcounter="https://dexgrep.goatcounter.com/count"
+      async
+      src="https://gc.zgo.at/count.js"
+    ></script>
+  </body>
+</html>

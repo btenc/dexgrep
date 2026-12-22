@@ -1,6 +1,11 @@
 // Constants
 
-const SITE_UPDATED = "2026-09-09";
+const SITE_UPDATED = "2026-12-22";
+
+// The site's root folder (one level up from js/), as a full URL. Used to link to files such
+// as images from any page, since pages live both at the root and in pages/.
+// document.currentScript is only available while this file first runs, so it is read here.
+const SITE_ROOT_URL = new URL("../", document.currentScript.src).href;
 
 // Gen 6+ (current): 18 types including Fairy.
 // prettier-ignore
@@ -42,7 +47,7 @@ const TYPE_CHART_GEN2_5 = {
   psychic:  { fighting: 2, poison: 2, psychic: 0.5, dark: 0, steel: 0.5 },
   bug:      { fire: 0.5, grass: 2, fighting: 0.5, poison: 0.5, flying: 0.5, psychic: 2, ghost: 0.5, dark: 2, steel: 0.5 },
   rock:     { fire: 2, ice: 2, fighting: 0.5, ground: 0.5, flying: 2, bug: 2, steel: 0.5 },
-  ghost:    { normal: 0, ghost: 2, psychic: 2, dark: 0.5, steel: 0.5 }, 
+  ghost:    { normal: 0, ghost: 2, psychic: 2, dark: 0.5, steel: 0.5 },
   dragon:   { dragon: 2, steel: 0.5 },
   dark:     { fighting: 0.5, psychic: 2, ghost: 2, dark: 0.5, steel: 0.5 },
   steel:    { electric: 0.5, fire: 0.5, ice: 2, rock: 2, steel: 0.5, water: 0.5 },
@@ -96,6 +101,16 @@ const ABILITY_TYPE_IMMUNITIES = {
   "well-baked-body": "fire",
   "flash-fire": "fire",
   "dry-skin": "water",
+  eelevate: "ground",
+  // Primal Groudon and Primal Kyogre: their weather makes Water / Fire moves fail.
+  "desolate-land": "water",
+  "primordial-sea": "fire",
+};
+
+// Lightning Rod and Storm Drain only redirected moves until gen 5, which added the immunity.
+const ABILITY_IMMUNITY_FIRST_GEN = {
+  "lightning-rod": 5,
+  "storm-drain": 5,
 };
 
 const ABILITY_TYPE_HALVINGS = {
@@ -115,7 +130,20 @@ const TYPE_MATCHUP_ABILITIES = new Set([
   ...Object.keys(ABILITY_TYPE_HALVINGS),
   ...Object.keys(ABILITY_TYPE_BOOSTS),
   "wonder-guard",
+  "delta-stream",
 ]);
+
+// True if the ability changes type matchups in the given generation (0 = current).
+function abilityAffectsMatchups(ability, gen) {
+  if (!TYPE_MATCHUP_ABILITIES.has(ability)) {
+    return false;
+  }
+  const firstGen = ABILITY_IMMUNITY_FIRST_GEN[ability];
+  if (firstGen !== undefined && gen && gen < firstGen) {
+    return false;
+  }
+  return true;
+}
 
 // Generation data
 
@@ -155,6 +183,7 @@ const VERSION_GROUP_TO_GEN = {
   "brilliant-diamond-shining-pearl": 8, "legends-arceus": 8,
   // Gen 9
   "scarlet-violet": 9, "the-teal-mask": 9, "the-indigo-disk": 9,
+  "legends-za": 9, "mega-dimension": 9,
   // Champions (own tier; shares gen 9 mechanics)
   "champions": CHAMPIONS_GEN,
 };
@@ -190,20 +219,64 @@ let filtersLoadFailed = false;
 
 // Utilities
 
-// localStorage helpers that transparently handle JSON serialization.
-// Returns null on missing key or parse error; silently drops writes if storage is unavailable.
-function storageGet(key) {
+// localStorage helpers.
+// Every access to localStorage goes through these, because the browser throws an error
+// (instead of returning null) when site storage is blocked or full. Without the try/catch,
+// one blocked read at page load would stop the whole script.
+
+// Reads a plain string value. Returns null if the key is missing or storage is unavailable.
+function storageGetString(key) {
   try {
-    return JSON.parse(localStorage.getItem(key));
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-function storageSet(key, value) {
+// Writes a plain string value. Returns true if it was saved, false otherwise.
+function storageSetString(key, value) {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {}
+    localStorage.setItem(key, value);
+    return true;
+  } catch (error) {
+    console.warn(`could not save "${key}" to localStorage:`, error.message);
+    return false;
+  }
+}
+
+// Reads a JSON value. Returns null if the key is missing, unreadable, or not valid JSON.
+function storageGet(key) {
+  const text = storageGetString(key);
+  if (text === null) {
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+// Writes a JSON value. Returns true if it was saved, false otherwise (for example when full).
+function storageSet(key, value) {
+  return storageSetString(key, JSON.stringify(value));
+}
+
+function storageRemove(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch (error) {
+    console.warn(`could not remove "${key}" from localStorage:`, error.message);
+  }
+}
+
+// Returns every key in localStorage, or an empty list if storage is unavailable.
+function storageKeys() {
+  try {
+    return Object.keys(localStorage);
+  } catch {
+    return [];
+  }
 }
 
 async function fetchJSON(url) {
@@ -223,8 +296,336 @@ function escapeHTML(str) {
   return String(str)
     .replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
+}
+
+// Converts a generation value from a <select> or the URL into a supported generation number.
+// Returns 0 (no generation mechanics) for anything that is not a known generation, so a
+// hand-edited URL such as ?gen=50 cannot break the generation bitmask math.
+// GENERATION_MAX_DEX has one entry for every supported generation, including champions.
+function parseGen(value) {
+  const gen = parseInt(value, 10);
+  if (GENERATION_MAX_DEX[gen] === undefined) {
+    return 0;
+  }
+  return gen;
+}
+
+// Shows the given generation in the page's #gen-select dropdown.
+// The "none" option has an empty value, which is how generation 0 is shown.
+function setGenSelectValue(gen) {
+  const genSelect = document.getElementById("gen-select");
+  if (gen === 0) {
+    genSelect.value = "";
+  } else {
+    genSelect.value = String(gen);
+  }
+}
+
+// HTML template helpers
+
+// Returns the attribute name when the condition is true, otherwise an empty string.
+// Example: `<option ${attributeIf(isSelected, "selected")}>` becomes `<option selected>`.
+function attributeIf(condition, attributeName) {
+  if (condition) {
+    return attributeName;
+  }
+  return "";
+}
+
+// Returns a small label such as "or" or "AND" to place between entries in a row.
+// The first entry (index 0) gets no label in front of it.
+function separatorLabel(index, word) {
+  if (index === 0) {
+    return "";
+  }
+  return `<small>${word}</small>`;
+}
+
+// Event delegation
+//
+// Rendered rows are rebuilt with innerHTML every time they change, so instead of attaching
+// listeners to each element (or using inline onclick="..." attributes), each container gets
+// one set of listeners. Elements inside the container describe what they do with data
+// attributes:
+//
+//   <button data-action="remove-row" data-row="2">x</button>
+//
+// `actions` maps each data-action name to a function that is called as
+// action(element, row, item), where row and item are the numbers from data-row and
+// data-item (NaN when the element does not have them).
+//
+// Buttons run on click. Text inputs run on every keystroke ("input"), so the saved state is
+// always up to date, even when Enter is pressed before the field loses focus. Selects and
+// checkboxes run on "change".
+
+function runDelegatedAction(actions, element) {
+  const actionName = element.dataset.action;
+  if (actionName === undefined) {
+    return;
+  }
+  const action = actions[actionName];
+  if (action === undefined) {
+    console.warn("no handler for data-action:", actionName);
+    return;
+  }
+  const row = Number(element.dataset.row);
+  const item = Number(element.dataset.item);
+  action(element, row, item);
+}
+
+function isTextInput(element) {
+  return element.tagName === "INPUT" && element.type !== "checkbox";
+}
+
+function bindActions(container, actions) {
+  container.addEventListener("click", function (event) {
+    const button = event.target.closest("button[data-action]");
+    if (button !== null) {
+      runDelegatedAction(actions, button);
+    }
+  });
+
+  container.addEventListener("input", function (event) {
+    if (isTextInput(event.target)) {
+      runDelegatedAction(actions, event.target);
+    }
+  });
+
+  container.addEventListener("change", function (event) {
+    if (!isTextInput(event.target)) {
+      runDelegatedAction(actions, event.target);
+    }
+  });
+}
+
+// Attaches a click handler to the element with the given id.
+// The handler is called with no arguments.
+function bindClick(elementId, handler) {
+  document.getElementById(elementId).addEventListener("click", function () {
+    handler();
+  });
+}
+
+// Command line
+//
+// Each tool shows the query it ran as a command, which can also be edited and run:
+//
+//   $ dexgrep --gen 9 --moves thunderbolt.stab --sort spatk.desc
+//
+// The command is just another way of writing the share URL: every "--key value" pair is
+// one URL query parameter (?gen=9&moves=thunderbolt.stab&sort=spatk.desc). So running a
+// typed command only means turning it into URL params and loading them, the same way a
+// shared link is loaded. URL values never contain spaces (they use , : and . as
+// separators), so the command can simply be split on spaces.
+//
+// Each page using this has an <input id="command-input"> and a <small id="command-error">.
+
+const COMMAND_NAME = "dexgrep";
+
+// "champions" is easier to read and type than its internal generation number (31).
+const CHAMPIONS_COMMAND_VALUE = "champions";
+
+// Turns URL params into command text, e.g. "dexgrep --gen 9 --moves thunderbolt".
+function commandFromParams(params) {
+  const words = [COMMAND_NAME];
+  for (const [key, value] of params) {
+    let shownValue = value;
+    if (key === "gen" && value === String(CHAMPIONS_GEN)) {
+      shownValue = CHAMPIONS_COMMAND_VALUE;
+    }
+    // A space would split the value into two words. Spaces in names become "-" when
+    // the query runs anyway (see normalizeSlug), so this doesn't change the meaning.
+    shownValue = shownValue.trim().replace(/\s+/g, "-");
+    words.push("--" + key, shownValue);
+  }
+  return words.join(" ");
+}
+
+// Turns command text back into URL params. allowedKeys lists the options the page knows.
+// Returns { params } when the command is valid, or { error } describing the problem.
+// Checking the values themselves is left to the page, exactly as with a shared URL.
+function paramsFromCommand(text, allowedKeys) {
+  // Phone keyboards often "fix" what is typed: capitalizing the first letter, and (on
+  // iPhones) turning "--" into a long dash. So long dashes are turned back into "--",
+  // and "dexgrep", option names and "champions" are matched in any letter case.
+  // Other values are left exactly as typed.
+  const cleanedText = text.replace(/[\u2013\u2014]/g, "--");
+  const words = cleanedText.trim().split(/\s+/);
+  const params = new URLSearchParams();
+
+  // A leading "$" and the "dexgrep" name are allowed, but not required.
+  let index = 0;
+  if (words[index] === "$") {
+    index += 1;
+  }
+  if (
+    words[index] !== undefined &&
+    words[index].toLowerCase() === COMMAND_NAME
+  ) {
+    index += 1;
+  }
+
+  while (index < words.length) {
+    const word = words[index];
+
+    if (word === "") {
+      // An empty command splits into [""]. Nothing to read.
+      index += 1;
+      continue;
+    }
+
+    if (!word.startsWith("--")) {
+      return { error: `unexpected '${word}' (options look like --key value)` };
+    }
+
+    const key = word.slice(2).toLowerCase();
+    if (!allowedKeys.includes(key)) {
+      const optionList = allowedKeys.map((allowedKey) => "--" + allowedKey);
+      return {
+        error: `unknown option '${word}' (options: ${optionList.join(" ")})`,
+      };
+    }
+
+    const value = words[index + 1];
+    if (value === undefined || value.startsWith("--")) {
+      return { error: `missing value after '${word}'` };
+    }
+
+    let paramValue = value;
+    if (key === "gen" && value.toLowerCase() === CHAMPIONS_COMMAND_VALUE) {
+      paramValue = String(CHAMPIONS_GEN);
+    }
+    params.append(key, paramValue);
+    index += 2;
+  }
+
+  return { params };
+}
+
+// Keeping the form and the command line in sync
+//
+//   form -> command:  after any change to the form, the command is rebuilt from the
+//                     form's current state (see bindFormToCommand).
+//   command -> form:  while typing, a complete and valid command is copied into the
+//                     form without running it. Enter runs it (see bindCommandInput).
+//
+// Neither direction triggers the other: the form is only changed by code while the user
+// types a command (which fires no events), and the command is only rewritten after the
+// user changes the form.
+
+// Returns a copy of params with only the allowedKeys in it. Used to show a page's URL
+// as a command without unrelated parameters (such as tracking ids added by other sites).
+function knownParams(params, allowedKeys) {
+  const known = new URLSearchParams();
+  for (const [key, value] of params) {
+    if (allowedKeys.includes(key)) {
+      known.append(key, value);
+    }
+  }
+  return known;
+}
+
+// For a shared link or typed command: says which of its options could not be used,
+// e.g. ["--format 2026-11:gen9vgc..."]. Does nothing when the list is empty.
+function showLeftOutOptions(options) {
+  if (options.length > 0) {
+    showCommandError(
+      `left out ${options.join(", ")} (not found, or its data failed to load)`,
+    );
+  }
+}
+
+// Shows the command for the given params, and clears any old error. An empty form
+// leaves the line empty, so its placeholder (an example command) shows, as on a fresh page.
+function showCommand(params) {
+  let command = "";
+  if (params.toString() !== "") {
+    command = commandFromParams(params);
+  }
+  document.getElementById("command-input").value = command;
+  document.getElementById("command-error").textContent = "";
+}
+
+function showCommandError(message) {
+  document.getElementById("command-error").textContent =
+    COMMAND_NAME + ": " + message;
+}
+
+// buildParams() returns the URL params for the form's current state.
+// The listeners are on the document, so they run after the form's own listeners
+// (which are on the form elements and containers) have already updated the state.
+function bindFormToCommand(buildParams) {
+  function updateCommand(event) {
+    if (event.target.id === "command-input") {
+      return;
+    }
+    showCommand(buildParams());
+  }
+  document.addEventListener("input", updateCommand);
+  document.addEventListener("change", updateCommand);
+  // Of all clicks, only button clicks change the form ("+ row", "x", "example", the sort
+  // headers...). Ignoring other clicks means clicking on a blank part of the page doesn't
+  // replace a command that is still being typed.
+  document.addEventListener("click", function (event) {
+    if (event.target.closest("button") !== null) {
+      updateCommand(event);
+    }
+  });
+}
+
+// previewCommand(params) copies a typed command into the form without running it.
+// runCommand(params) does the same and then runs the query (on Enter).
+// Errors are only shown on Enter, so they don't flash up while a word is half typed.
+function bindCommandInput(allowedKeys, previewCommand, runCommand) {
+  const input = document.getElementById("command-input");
+
+  input.addEventListener("input", function () {
+    document.getElementById("command-error").textContent = "";
+    const result = paramsFromCommand(input.value, allowedKeys);
+    if (result.error === undefined) {
+      previewCommand(result.params);
+    }
+  });
+
+  input.addEventListener("keydown", function (event) {
+    if (event.key !== "Enter") {
+      return;
+    }
+    // Stop the page-wide Enter handler (bindEnterKey) from also running the query.
+    event.stopPropagation();
+
+    const notReadyMessage = dataNotReadyMessage();
+    if (notReadyMessage !== "") {
+      showCommandError(notReadyMessage);
+      return;
+    }
+
+    const result = paramsFromCommand(input.value, allowedKeys);
+    if (result.error !== undefined) {
+      showCommandError(result.error);
+      return;
+    }
+    runCommand(result.params);
+  });
+}
+
+// Restoring a shared link or a typed command has to wait for data to load (such as its
+// Smogon format). If another one starts meanwhile (Enter pressed again), only the newest
+// may go on to run: the form now holds the newer one, whose format is still loading.
+// startRestore() gives a restore its number. After each wait, a restore checks
+// isLatestRestore(number) and stops if a newer one has started.
+let latestRestore = 0;
+
+function startRestore() {
+  latestRestore += 1;
+  return latestRestore;
+}
+
+function isLatestRestore(restoreNumber) {
+  return restoreNumber === latestRestore;
 }
 
 // URL helpers
@@ -234,7 +635,7 @@ function setURLParams(params) {
   if (qs) {
     history.replaceState(null, "", "?" + qs);
   } else {
-    history.replaceState(null, "", window.location.pathname);
+    clearURLParams();
   }
 }
 
@@ -242,16 +643,42 @@ function clearURLParams() {
   history.replaceState(null, "", window.location.pathname);
 }
 
-// Binds the Enter key to a callback, ignoring presses from buttons and selects.
+// Binds the Enter key to a callback, ignoring presses on buttons, selects, and links
+// (Enter already activates those), and in text boxes (Enter starts a new line there).
 function bindEnterKey(callback) {
-  document.addEventListener("keydown", function (e) {
-    if (
-      e.key === "Enter" &&
-      e.target.tagName !== "BUTTON" &&
-      e.target.tagName !== "SELECT"
-    ) {
-      callback();
+  const IGNORED_TAGS = ["BUTTON", "SELECT", "A", "TEXTAREA"];
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Enter") {
+      return;
     }
+    if (IGNORED_TAGS.includes(event.target.tagName)) {
+      return;
+    }
+    callback();
+  });
+}
+
+// Briefly shows a message on a button, then puts its label back.
+function flashButtonText(button, message) {
+  // The real label is remembered only the first time. Otherwise pressing the button
+  // again while a message shows would remember the message, and the button would keep it.
+  if (button.dataset.label === undefined) {
+    button.dataset.label = button.textContent;
+  }
+  button.textContent = message;
+  setTimeout(function () {
+    button.textContent = button.dataset.label;
+  }, 1500);
+}
+
+// Wires up a page's share button (#share-button). It shares what the form (and the
+// command line) shows now, even if it hasn't been run yet. buildParams() returns the URL
+// params for the form, as for bindFormToCommand.
+function bindShareButton(buildParams) {
+  const shareButton = document.getElementById("share-button");
+  shareButton.addEventListener("click", function () {
+    setURLParams(buildParams());
+    shareCurrentURL(shareButton);
   });
 }
 
@@ -260,16 +687,23 @@ function bindEnterKey(callback) {
 function shareCurrentURL(button) {
   const url = window.location.href;
   if (navigator.share) {
+    // Closing the share sheet without sharing also rejects, so errors are ignored.
     navigator.share({ title: document.title, url }).catch(function () {});
-  } else {
-    navigator.clipboard.writeText(url).then(function () {
-      const orig = button.textContent;
-      button.textContent = "copied!";
-      setTimeout(function () {
-        button.textContent = orig;
-      }, 1500);
-    });
+    return;
   }
+  // The clipboard is only available on https pages (and localhost).
+  if (navigator.clipboard === undefined) {
+    flashButtonText(button, "copy failed");
+    return;
+  }
+  navigator.clipboard.writeText(url).then(
+    function () {
+      flashButtonText(button, "copied!");
+    },
+    function () {
+      flashButtonText(button, "copy failed");
+    },
+  );
 }
 
 // Type Effectiveness
@@ -299,7 +733,10 @@ function chartEffectiveness(attackType, types, gen = 0) {
   const row = chart[attackType] || {};
   let mult = 1;
   for (const t of types) {
-    mult *= row[t] ?? 1;
+    // Types missing from the row take normal (1x) damage.
+    if (row[t] !== undefined) {
+      mult *= row[t];
+    }
   }
   return mult;
 }
@@ -309,7 +746,10 @@ function chartEffectiveness(attackType, types, gen = 0) {
 // gen is used only to select the correct type chart for chartEffectiveness.
 function typeEffectiveness(attackType, pokemon, gen = 0) {
   for (const ability of pokemon.abilities) {
-    if (ABILITY_TYPE_IMMUNITIES[ability] === attackType) {
+    if (
+      ABILITY_TYPE_IMMUNITIES[ability] === attackType &&
+      abilityAffectsMatchups(ability, gen)
+    ) {
       return 0;
     }
   }
@@ -326,6 +766,16 @@ function typeEffectiveness(attackType, pokemon, gen = 0) {
     ) {
       mult *= ABILITY_TYPE_BOOSTS[ability][attackType];
     }
+  }
+
+  // Delta Stream (Mega Rayquaza): a move that would be super effective against the
+  // Flying type is neutral against it instead (Ice does 2x to Dragon/Flying, not 4x).
+  if (
+    pokemon.abilities.includes("delta-stream") &&
+    pokemon.types.includes("flying") &&
+    chartEffectiveness(attackType, ["flying"], gen) === 2
+  ) {
+    mult *= 0.5;
   }
 
   // Wonder Guard: only super-effective moves land (checked after other modifiers)
@@ -370,6 +820,16 @@ function typeBadge(type) {
   return `<span class="tb t-${type}">${type}</span>`;
 }
 
+// Header cells for a grid with one column per type (short, colored type names).
+function typeHeaderCells(types) {
+  return types
+    .map(
+      (type) =>
+        `<th class="t-${type}" title="${type}">${TYPE_SHORT[type]}</th>`,
+    )
+    .join("");
+}
+
 function effClass(mult) {
   if (mult === 0) return "eff-0";
   if (mult <= 0.25) return "eff-025";
@@ -404,7 +864,7 @@ function statValue(pokemon, key) {
 
 const POKEAPI = "https://pokeapi.co/api/v2";
 // Increment this to bust all locally cached Pokémon data (e.g. after a schema change).
-const CACHE_KEY = "dg4";
+const CACHE_KEY = "dg5";
 
 // prettier-ignore
 const POKEAPI_STAT_KEYS = {
@@ -412,9 +872,29 @@ const POKEAPI_STAT_KEYS = {
   "special-attack": "spatk", "special-defense": "spdef", speed: "speed",
 };
 
-let cachedMoveTypes = storageGet(CACHE_KEY + "_mt") || {};
+let cachedMoveTypes = storageGet(CACHE_KEY + "_mt") || {}; // move name -> type
+// move name -> damage class: "physical", "special" or "status" (status moves don't hit)
+let cachedMoveClasses = storageGet(CACHE_KEY + "_mc") || {};
 let pokemonDatabase = {};
 let isReady = false;
+// True when the Pokémon data could not be loaded at all (for example when offline).
+let dataLoadFailed = false;
+
+// Returns why the Pokémon data can't be used yet, or "" when it is ready.
+function dataNotReadyMessage() {
+  if (isReady) {
+    return "";
+  }
+  if (dataLoadFailed) {
+    return "pokémon data failed to load - reload the page to try again";
+  }
+  return "still loading pokémon data, try again in a moment";
+}
+
+// Every move and ability name in pokemonDatabase. Filled in by buildDataLists() once the
+// data is loaded, and used to validate what the user typed.
+let knownMoveNames = new Set();
+let knownAbilityNames = new Set();
 
 // Generation-aware Pokemon helpers
 
@@ -422,6 +902,15 @@ let isReady = false;
 // The bitmask has bit N-1 set for each generation N where the move was available.
 function moveAvailableInGen(genBits, gen) {
   return (genBits & (1 << (gen - 1))) !== 0;
+}
+
+// Returns the generation bitmask of a move the Pokémon can learn, or 0 if it can't learn it.
+function moveGenBits(pokemon, moveName) {
+  const genBits = pokemon.moves[moveName];
+  if (genBits === undefined) {
+    return 0;
+  }
+  return genBits;
 }
 
 // Returns the Pokemon's types as they were in the given generation.
@@ -530,13 +1019,59 @@ function pokeapiName(pokemon) {
   return pokemon.baseName;
 }
 
-async function cacheMoveType(name) {
-  if (cachedMoveTypes[name]) {
+// Smogon and Pokémon Showdown name Pokémon the same way ("Rotom-Wash", "Mr. Rime").
+// slug-map.json handles the names that don't directly convert to PokeAPI slugs (e.g.
+// "Mr. Mime" -> "mr-mime", "Aegislash" -> "aegislash-shield"), including a few forms only
+// Showdown's team exports use ("Greninja-Bond"). Everything else is lowercased, with
+// spaces replaced by "-".
+
+const SLUG_MAP_URL = SITE_ROOT_URL + "js/slug-map.json";
+let slugMap = null;
+
+async function loadSlugMap() {
+  if (slugMap) {
+    return slugMap;
+  }
+  try {
+    slugMap = await fetchJSON(SLUG_MAP_URL);
+    return slugMap;
+  } catch (error) {
+    // Names then fall back to the default conversion. The failure isn't remembered,
+    // so the next call tries to load the map again.
+    console.warn("could not load slug-map.json:", error.message);
+    return {};
+  }
+}
+
+// Converts a Smogon display name to one or more PokeAPI slugs.
+// Returns an array: usually one slug, sometimes two (e.g. gender forms), never zero
+// (unless the name is explicitly mapped to null in slug-map.json, meaning we have
+// no mapping for it yet).
+function smogonNameToSlugs(name, map) {
+  if (Object.hasOwn(map, name)) {
+    const mapped = map[name];
+    if (mapped === null) {
+      return []; // known gap - needs an entry in slug-map.json
+    }
+    if (Array.isArray(mapped)) {
+      return mapped;
+    }
+    return [mapped];
+  }
+  // Default: lowercase, with spaces replaced by hyphens
+  return [normalizeSlug(name)];
+}
+
+// Fetches a move's type and damage class from PokeAPI, unless they are already cached.
+async function cacheMoveData(name) {
+  if (cachedMoveTypes[name] && cachedMoveClasses[name]) {
     return;
   }
   const data = await fetchJSON(`${POKEAPI}/move/${name}`);
   cachedMoveTypes[name] = data.type.name;
+  cachedMoveClasses[name] = data.damage_class.name;
   storageSet(CACHE_KEY + "_mt", cachedMoveTypes);
+  storageSet(CACHE_KEY + "_mc", cachedMoveClasses);
 }
 
 function parsePokemon(data) {
@@ -593,7 +1128,14 @@ function parsePokemon(data) {
     .map((entry) => ({
       upToGen: GENERATION_NUMBER[entry.generation.name],
       slotOverrides: Object.fromEntries(
-        entry.abilities.map((a) => [a.slot, a.ability ? a.ability.name : null]),
+        entry.abilities.map(function (slotEntry) {
+          // A null ability means this slot did not exist yet in that generation.
+          let abilityName = null;
+          if (slotEntry.ability) {
+            abilityName = slotEntry.ability.name;
+          }
+          return [slotEntry.slot, abilityName];
+        }),
       ),
     }))
     .filter((e) => e.upToGen)
@@ -633,7 +1175,7 @@ function parsePokemon(data) {
   }
 
   // Use the species URL ID so forms/megas share their base national dex number
-  const id = parseInt(data.species.url.split("/").slice(-2, -1)[0]);
+  const id = parseInt(data.species.url.split("/").slice(-2, -1)[0], 10);
 
   return {
     id,
@@ -666,32 +1208,107 @@ function setProgress(value) {
 
 function readyStatus() {
   const date = storageGet(CACHE_KEY + "_date");
-  let text = `ready - ${Object.keys(pokemonDatabase).length} pokemon`;
+  let text = `ready - ${Object.keys(pokemonDatabase).length} pokémon`;
   if (date) text += ` - cached ${date}`;
   return text;
 }
 
+// pokemonDatabase is keyed by each Pokémon's PokeAPI id. Copy that id onto the Pokémon
+// object itself, so code that only has the object (such as spriteImage) can use it.
+// This is done on load instead of in parsePokemon, so already-cached data works too.
+function addApiIds() {
+  for (const [key, pokemon] of Object.entries(pokemonDatabase)) {
+    pokemon.apiId = Number(key);
+  }
+}
+
 function onReady() {
   isReady = true;
+  addApiIds();
   buildDataLists();
   setProgress(100);
   document.body.classList.remove("loading");
   setStatus(readyStatus());
 }
 
+// How many Pokémon are requested from PokeAPI at the same time.
+const POKEMON_FETCH_BATCH_SIZE = 40;
+
+// Fetches every Pokémon in fetchList (in batches) and stores it in pokemonDatabase.
+// statusLabel is shown in the status bar, e.g. "fetching 120/1350...".
+// Returns the entries that failed to load, so the caller can retry them.
+async function fetchPokemonList(fetchList, statusLabel) {
+  const failed = [];
+  let done = 0;
+
+  for (
+    let start = 0;
+    start < fetchList.length;
+    start += POKEMON_FETCH_BATCH_SIZE
+  ) {
+    const batch = fetchList.slice(start, start + POKEMON_FETCH_BATCH_SIZE);
+
+    await Promise.all(
+      batch.map(async function (entry) {
+        try {
+          const data = await fetchJSON(entry.url);
+          pokemonDatabase[entry.id] = parsePokemon(data);
+        } catch (error) {
+          console.warn("failed to fetch", entry.name, error.message);
+          failed.push(entry);
+        }
+      }),
+    );
+
+    done += batch.length;
+    setProgress((done / fetchList.length) * 100);
+    setStatus(`${statusLabel} ${done}/${fetchList.length}...`);
+  }
+
+  return failed;
+}
+
+// Returns the given date as "YYYY-MM-DD", in the user's own time zone.
+// (toISOString() would give the date in UTC, which is a day ahead in US evenings.)
+function localDateText(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+// Returns the current local date and time as "YYYY-MM-DD HH:MM".
+function currentDateTimeText() {
+  const now = new Date();
+  const time = now.toTimeString().slice(0, 5);
+  return localDateText(now) + " " + time;
+}
+
+// Called when no Pokémon data could be loaded. The tools can't run without it, so
+// loading stops and the status bar says what happened.
+function onLoadFailed(reason) {
+  dataLoadFailed = true;
+  document.body.classList.remove("loading");
+  setStatus(`error: ${reason} - reload the page to try again`);
+}
+
+// Loads the Pokémon data, from the browser cache or from PokeAPI.
+// When it finishes, isReady is true, or dataLoadFailed is true if nothing could be loaded.
+// Network failures are shown in the status bar instead of being thrown.
 async function loadData() {
   document.body.classList.add("loading");
   setStatus("loading...");
 
-  // If cache key is missing or outdated, wipe all dg* data and force a fresh fetch
-  const storedKey = localStorage.getItem("cache_key");
-  if (storedKey !== CACHE_KEY) {
-    for (const key of Object.keys(localStorage)) {
+  // If the cache key is missing or outdated, wipe all dg* data and force a fresh fetch.
+  // "cache_key" is stored as a plain string (not JSON), so it uses the string helpers.
+  const storedCacheKey = storageGetString("cache_key");
+  if (storedCacheKey !== CACHE_KEY) {
+    for (const key of storageKeys()) {
       if (key.startsWith("dg")) {
-        localStorage.removeItem(key);
+        storageRemove(key);
       }
     }
-    localStorage.setItem("cache_key", CACHE_KEY);
+    storageSetString("cache_key", CACHE_KEY);
   }
 
   const cached = storageGet(CACHE_KEY + "_db");
@@ -701,47 +1318,73 @@ async function loadData() {
     return;
   }
 
-  const { results } = await fetchJSON(`${POKEAPI}/pokemon?limit=100000`);
-  const fetchList = results.map((p) => ({
-    name: p.name,
-    url: p.url,
-    id: parseInt(p.url.split("/").slice(-2, -1)[0]),
-  }));
-  const now = new Date();
-  storageSet(
-    CACHE_KEY + "_date",
-    now.toISOString().split("T")[0] + " " + now.toTimeString().slice(0, 5),
-  );
+  let listResponse;
+  try {
+    listResponse = await fetchJSON(`${POKEAPI}/pokemon?limit=100000`);
+  } catch (error) {
+    onLoadFailed(`could not reach PokéAPI (${error.message})`);
+    return;
+  }
+  const fetchList = listResponse.results.map(function (entry) {
+    return {
+      name: entry.name,
+      url: entry.url,
+      id: parseInt(entry.url.split("/").slice(-2, -1)[0], 10),
+    };
+  });
 
-  let done = 0;
-  for (let i = 0; i < fetchList.length; i += 40) {
-    await Promise.all(
-      fetchList.slice(i, i + 40).map(async (p) => {
-        try {
-          pokemonDatabase[p.id] = parsePokemon(await fetchJSON(p.url));
-        } catch {
-          console.warn("skipped", p.name);
-        }
-      }),
-    );
-    done += Math.min(40, fetchList.length - i);
-    setProgress((done / fetchList.length) * 100);
-    setStatus(`fetching ${done}/${fetchList.length}...`);
+  let failed = await fetchPokemonList(fetchList, "fetching");
+
+  // Failures are usually temporary (for example PokeAPI rate limiting), so retry them once.
+  if (failed.length > 0) {
+    failed = await fetchPokemonList(failed, "retrying");
   }
 
-  storageSet(CACHE_KEY + "_db", pokemonDatabase);
+  if (Object.keys(pokemonDatabase).length === 0) {
+    onLoadFailed("no pokémon could be loaded from PokéAPI");
+    return;
+  }
+
   onReady();
+
+  // Never cache an incomplete database: it would stay cached until the user refreshes,
+  // and refreshing is limited to once a day.
+  if (failed.length > 0) {
+    setStatus(
+      `${failed.length} pokémon failed to load, so data was not cached - reload the page to try again`,
+    );
+    return;
+  }
+
+  const savedDatabase = storageSet(CACHE_KEY + "_db", pokemonDatabase);
+  if (!savedDatabase) {
+    setStatus(
+      "ready, but data could not be cached (browser storage is full or disabled), so it will be downloaded again next visit",
+    );
+    return;
+  }
+
+  // Only record the cache date once the database itself has been saved.
+  storageSet(CACHE_KEY + "_date", currentDateTimeText());
+  setStatus(readyStatus());
 }
 
 function buildDataLists() {
   const abilities = new Set();
   const moves = new Set();
   const pokemonNames = new Set();
-  for (const p of Object.values(pokemonDatabase)) {
-    for (const a of p.abilities) abilities.add(a);
-    for (const m of Object.keys(p.moves)) moves.add(m);
-    pokemonNames.add(pokeapiName(p));
+  for (const pokemon of Object.values(pokemonDatabase)) {
+    for (const ability of pokemon.abilities) {
+      abilities.add(ability);
+    }
+    for (const move of Object.keys(pokemon.moves)) {
+      moves.add(move);
+    }
+    pokemonNames.add(pokeapiName(pokemon));
   }
+
+  knownAbilityNames = abilities;
+  knownMoveNames = moves;
 
   function makeDataList(id, items) {
     const existing = document.getElementById(id);
@@ -763,17 +1406,39 @@ function buildDataLists() {
 // Validation helpers (return slugs not found in the database)
 
 function unknownMoveNames(slugs) {
-  const all = new Set(
-    Object.values(pokemonDatabase).flatMap((p) => Object.keys(p.moves)),
-  );
-  return slugs.filter((s) => !all.has(s));
+  return slugs.filter(function (slug) {
+    return !knownMoveNames.has(slug);
+  });
 }
 
 function unknownAbilityNames(slugs) {
-  const all = new Set(
-    Object.values(pokemonDatabase).flatMap((p) => p.abilities),
-  );
-  return slugs.filter((s) => !all.has(s));
+  return slugs.filter(function (slug) {
+    return !knownAbilityNames.has(slug);
+  });
+}
+
+// Returns the known moves in moveNames that no Pokémon could learn in the given
+// generation (for example shadow-ball in gen 1). With no generation selected (0), every
+// known move is available. Unknown names are left to unknownMoveNames.
+// Champions is skipped: PokéAPI has Champions moves for only some of its Pokémon,
+// so a move nobody learns there may still be in the game (e.g. glaive-rush).
+function movesNotInGen(moveNames, gen) {
+  if (!gen) {
+    return [];
+  }
+  if (gen === CHAMPIONS_GEN) {
+    return [];
+  }
+  const allPokemon = Object.values(pokemonDatabase);
+  return moveNames.filter(function (name) {
+    if (!knownMoveNames.has(name)) {
+      return false;
+    }
+    const anyPokemonLearnsIt = allPokemon.some(function (pokemon) {
+      return moveAvailableInGen(moveGenBits(pokemon, name), gen);
+    });
+    return !anyPokemonLearnsIt;
+  });
 }
 
 // Looks up a pokemon by name or API slug (e.g. "charizard-mega-x").
@@ -796,38 +1461,463 @@ function findPokemonByName(nameInput) {
 }
 
 function refreshData() {
-  const today = new Date().toISOString().split("T")[0];
+  const today = localDateText(new Date());
   const refreshLog = storageGet("refresh_log") || {};
   const usedToday = refreshLog[today] || 0;
   if (usedToday >= 1) {
     alert("Refresh limit reached (1 per day). Try again tomorrow.");
     return;
   }
-  if (!confirm("Clear cached Pokemon data and re-fetch from PokeAPI?")) {
+  if (!confirm("Clear cached Pokémon data and re-fetch from PokéAPI?")) {
     return;
   }
-  storageSet("refresh_log", { ...refreshLog, [today]: usedToday + 1 });
-  for (const key of Object.keys(localStorage)) {
+  // Only today's count is kept, so the log doesn't grow with every day it is used.
+  storageSet("refresh_log", { [today]: usedToday + 1 });
+  for (const key of storageKeys()) {
     if (key.startsWith(CACHE_KEY)) {
-      localStorage.removeItem(key);
+      storageRemove(key);
     }
   }
   window.location.reload();
 }
 
-// Dark mode
+// Display settings (dark mode, sprites)
+// Each setting is a checkbox in the header. Turning it on adds a class to <body> (the CSS
+// does the rest) and remembers the choice in localStorage.
+// Older visits saved "dark" as the string "1", which storageGet reads as the number 1,
+// so both old and new values count as "on".
 
-function toggleDark(on) {
-  document.body.classList.toggle("dark", on);
+const DARK_SETTING = { storageKey: "dark", bodyClass: "dark" };
+const SPRITES_SETTING = { storageKey: "sprites", bodyClass: "show-sprites" };
+
+function isSettingOn(setting) {
+  return Boolean(storageGet(setting.storageKey));
+}
+
+function changeSetting(setting, on) {
+  document.body.classList.toggle(setting.bodyClass, on);
   if (on) {
-    localStorage.setItem("dark", "1");
+    storageSet(setting.storageKey, true);
   } else {
-    localStorage.removeItem("dark");
+    storageRemove(setting.storageKey);
   }
 }
 
-if (localStorage.getItem("dark")) {
-  document.body.classList.add("dark");
+// Returns the header checkbox for a setting, already checked if the setting is on.
+function settingCheckbox(setting, checkboxId, label) {
+  const checked = attributeIf(isSettingOn(setting), "checked");
+  return `<label class="setting-label"><input type="checkbox" id="${checkboxId}" ${checked}> ${label}</label>`;
+}
+
+function bindSettingCheckbox(setting, checkboxId) {
+  const checkbox = document.getElementById(checkboxId);
+  checkbox.addEventListener("change", function () {
+    changeSetting(setting, checkbox.checked);
+  });
+}
+
+// Apply saved settings right away, before the page is shown.
+if (isSettingOn(DARK_SETTING)) {
+  document.body.classList.add(DARK_SETTING.bodyClass);
+}
+if (isSettingOn(SPRITES_SETTING)) {
+  document.body.classList.add(SPRITES_SETTING.bodyClass);
+}
+
+// Sprites
+//
+// PokeAPI's sprite images are named by each Pokémon's PokeAPI id, e.g.
+//   .../sprites/pokemon/445.png    garchomp
+//   .../sprites/pokemon/10009.png  rotom-wash (forms have their own id)
+// That is the same id pokemonDatabase is keyed by, so no extra data has to be fetched.
+//
+// Sprites are always included in rendered results, and hidden with CSS unless the
+// "sprites" setting is on. They use loading="lazy", so hidden sprites are not downloaded.
+
+const SPRITE_BASE_URL =
+  "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/";
+
+function spriteImage(pokemon) {
+  const url = SPRITE_BASE_URL + pokemon.apiId + ".png";
+  // alt is empty because the Pokémon's name is always shown right next to the sprite.
+  return `<img class="sprite" src="${url}" alt="" width="40" height="40" loading="lazy">`;
+}
+
+// Some forms have no sprite image. Hide those instead of showing a broken image icon.
+// "error" events don't bubble, so this listens in the capture phase.
+document.addEventListener(
+  "error",
+  function (event) {
+    const element = event.target;
+    if (element.tagName === "IMG" && element.classList.contains("sprite")) {
+      element.classList.add("sprite-missing");
+    }
+  },
+  true,
+);
+
+// Teams (team matchups and coverage)
+
+const TEAM_SIZE = 6;
+const MOVES_PER_POKEMON = 4;
+
+// The "team" URL param is one text per team slot, separated by commas:
+//   ?team=tyranitar,,rotom-wash:levitate
+// What a slot's text holds is up to the page. Trailing empty slots are left out, to keep
+// links short.
+
+// Joins the slots' texts into a team param. Returns "" when every slot is empty.
+function teamParamFromSlotTexts(slotTexts) {
+  const texts = slotTexts.slice();
+  while (texts.length > 0 && texts[texts.length - 1] === "") {
+    texts.pop();
+  }
+  return texts.join(",");
+}
+
+// Splits a team param (or null) into TEAM_SIZE slot texts, "" for each empty slot.
+// Slots past TEAM_SIZE are ignored.
+function slotTextsFromTeamParam(teamParam) {
+  let parts = [];
+  if (teamParam !== null) {
+    parts = teamParam.split(",");
+  }
+  const texts = [];
+  for (let index = 0; index < TEAM_SIZE; index += 1) {
+    if (parts[index] === undefined) {
+      texts.push("");
+    } else {
+      texts.push(parts[index]);
+    }
+  }
+  return texts;
+}
+
+// Team import (Pokémon Showdown format)
+//
+// Teams exported from Pokémon Showdown, or shared on pokepast.es, look like:
+//
+//   Nickname (Rotom-Wash) (M) @ Sitrus Berry
+//   Ability: Levitate
+//   Tera Type: Grass
+//   EVs: 252 HP / 4 SpA / 252 SpD
+//   Calm Nature
+//   - Hydro Pump
+//   - Will-O-Wisp
+//
+// Each Pokémon is a block of lines, and blocks are separated by blank lines. Only the
+// species, item, ability and moves are read: the rest (EVs, nature, tera type...) doesn't
+// change type matchups or coverage. A pokepast.es link can be pasted instead of the text:
+// the team is then loaded from pokepast.es. A page with an import box calls bindTeamImport.
+
+// Turns a Showdown move or ability name into a PokeAPI slug:
+//   "King's Shield" -> "kings-shield", "Hidden Power [Fire]" -> "hidden-power",
+//   "As One (Glastrier)" -> "as-one-glastrier"
+function showdownNameToSlug(name) {
+  return name
+    .toLowerCase()
+    .replace(/\[.*?\]/g, "")
+    .replace(/[’'.,:()]/g, "")
+    .trim()
+    .replace(/\s+/g, "-");
+}
+
+// Moves that Showdown and PokeAPI spell differently (the games renamed Vice Grip in gen 8).
+const SHOWDOWN_MOVE_SLUGS = {
+  "vise-grip": "vice-grip",
+};
+
+// Turns a Showdown move name into a PokeAPI slug. Hidden Power is written with its type,
+// "Hidden Power [Fire]" (or "Hidden Power Fire" in older pastes), but PokeAPI has a single
+// "hidden-power" move.
+function showdownMoveToSlug(name) {
+  if (name.toLowerCase().startsWith("hidden power")) {
+    return "hidden-power";
+  }
+  const slug = showdownNameToSlug(name);
+  if (SHOWDOWN_MOVE_SLUGS[slug] !== undefined) {
+    return SHOWDOWN_MOVE_SLUGS[slug];
+  }
+  return slug;
+}
+
+// Turns a Showdown ability name into a PokeAPI slug. Sets from generations without
+// abilities say "No Ability", which means the same as leaving the ability out.
+function showdownAbilityToSlug(name) {
+  const slug = showdownNameToSlug(name);
+  if (slug === "no-ability") {
+    return "";
+  }
+  return slug;
+}
+
+// Reads a set's first line: "Nickname (Species) (F) @ Item". The nickname, gender and
+// item are all optional. Returns { species, item }.
+function parseShowdownHeader(line) {
+  let rest = line;
+  let item = "";
+  const itemIndex = rest.lastIndexOf(" @ ");
+  if (itemIndex !== -1) {
+    item = rest.slice(itemIndex + 3).trim();
+    rest = rest.slice(0, itemIndex).trim();
+  }
+
+  // Gender, e.g. "Indeedee-F (F)"
+  rest = rest.replace(/\s*\((M|F)\)$/, "");
+
+  // With a nickname, the species is in brackets at the end: "Nickname (Species)".
+  let species = rest;
+  const nicknameMatch = rest.match(/\(([^()]+)\)$/);
+  if (nicknameMatch !== null) {
+    species = nicknameMatch[1];
+  }
+  return { species: species.trim(), item };
+}
+
+// Splits a Showdown export into its sets: [{ species, item, ability, moves }].
+// Names are kept exactly as written; resolveShowdownSet turns them into slugs.
+function parseShowdownTeam(text) {
+  const sets = [];
+  for (const block of text.split(/\r?\n\s*\r?\n/)) {
+    // "=== [gen9vgc2026regmc] My Team ===" lines name a team, and are not Pokémon.
+    const lines = block
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line !== "" && !line.startsWith("==="));
+    if (lines.length === 0) {
+      continue;
+    }
+
+    const set = parseShowdownHeader(lines[0]);
+    set.ability = "";
+    set.moves = [];
+    for (const line of lines.slice(1)) {
+      if (line.startsWith("Ability:")) {
+        set.ability = line.slice("Ability:".length).trim();
+      } else if (line.startsWith("-") || line.startsWith("~")) {
+        // Sample sets sometimes list options: "- Protect / Detect". The first is used.
+        const move = line.slice(1).split(" / ")[0].trim();
+        if (move !== "") {
+          set.moves.push(move);
+        }
+      }
+    }
+    sets.push(set);
+  }
+  return sets;
+}
+
+// Finds a Pokémon by its exact PokeAPI name ("venusaur-mega"), or returns null.
+// (findPokemonByName also accepts a base name, which is not wanted here.)
+function findPokemonByExactName(slug) {
+  const pokemon = findPokemonByName(slug);
+  if (pokemon !== null && pokeapiName(pokemon) === slug) {
+    return pokemon;
+  }
+  return null;
+}
+
+// Returns the form a Pokémon changes into in battle because of its held item, or null:
+// a Mega Stone gives its Mega form, and the Red / Blue Orb give Primal Groudon / Kyogre.
+// Mega Stones are named after their Pokémon ("Venusaurite", "Charizardite X"), so the
+// form is found by name: "<pokemon>-mega", with "-x", "-y" or "-z" for stones with a
+// letter. Items that only look like a stone (Eviolite) find no form, so nothing changes.
+function battleFormForItem(pokemon, item) {
+  if (pokemon === null) {
+    return null;
+  }
+
+  const itemName = item.toLowerCase();
+  const candidates = [];
+  if (itemName === "red orb" || itemName === "blue orb") {
+    candidates.push(pokemon.baseName + "-primal");
+  } else {
+    const stoneMatch = itemName.match(/ite(?: ([xyz]))?$/);
+    if (stoneMatch === null) {
+      return null;
+    }
+    let suffix = "-mega";
+    if (stoneMatch[1] !== undefined) {
+      suffix = suffix + "-" + stoneMatch[1];
+    }
+    // Forms first ("meowstic-female" -> "meowstic-female-mega"), then the base name.
+    candidates.push(pokeapiName(pokemon) + suffix);
+    candidates.push(pokemon.baseName + suffix);
+  }
+
+  for (const candidate of candidates) {
+    const form = findPokemonByExactName(candidate);
+    if (form !== null) {
+      return form;
+    }
+  }
+  return null;
+}
+
+// Showdown writes a few species names with characters PokeAPI and Smogon's stats don't
+// use: "Farfetch’d" (a curly apostrophe) and "Flabébé" (accents). This turns them into
+// "Farfetch'd" and "Flabebe", which slug-map.json and normalizeSlug understand.
+function plainSpeciesName(name) {
+  return name
+    .replace(/’/g, "'")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+// Turns one parsed set into what the tools' forms hold: { name, ability, moves }.
+// A Pokémon holding its Mega Stone (or Primal orb) becomes that form, with the form's
+// own ability; note then describes the change, otherwise it is "".
+// Unknown names are kept as typed, so the tool's own check reports them.
+function resolveShowdownSet(set, map) {
+  const species = plainSpeciesName(set.species);
+  let speciesSlug = normalizeSlug(species);
+  const mappedSlugs = smogonNameToSlugs(species, map);
+  if (mappedSlugs.length > 0) {
+    speciesSlug = mappedSlugs[0];
+  }
+
+  const pokemon = findPokemonByName(speciesSlug);
+  let name = speciesSlug;
+  if (pokemon !== null) {
+    name = pokeapiName(pokemon);
+  }
+
+  let ability = showdownAbilityToSlug(set.ability);
+  let note = "";
+  const battleForm = battleFormForItem(pokemon, set.item);
+  if (battleForm !== null) {
+    note = `${name} -> ${pokeapiName(battleForm)} (holds ${set.item})`;
+    name = pokeapiName(battleForm);
+    // The set's ability is the one from before it changed form. Mega and Primal forms
+    // have a single ability of their own.
+    ability = "";
+    if (battleForm.abilities.length === 1) {
+      ability = battleForm.abilities[0];
+    }
+  }
+
+  const moves = set.moves.slice(0, MOVES_PER_POKEMON).map(showdownMoveToSlug);
+  return { name, ability, moves, note };
+}
+
+// Reads a pasted Showdown team. Returns { pokemon: [{ name, ability, moves }], notes },
+// with at most TEAM_SIZE Pokémon. notes lists anything that was changed or left out.
+// readsMoves is true on pages that use the moves (coverage), which adds notes about them.
+async function importShowdownTeam(text, readsMoves) {
+  const map = await loadSlugMap();
+  const sets = parseShowdownTeam(text);
+
+  const notes = [];
+  if (sets.length > TEAM_SIZE) {
+    notes.push(
+      `the paste has ${sets.length} pokémon, so only the first ${TEAM_SIZE} were imported`,
+    );
+  }
+
+  const pokemon = [];
+  for (const set of sets.slice(0, TEAM_SIZE)) {
+    const resolved = resolveShowdownSet(set, map);
+    if (resolved.note !== "") {
+      notes.push(resolved.note);
+    }
+    // PokeAPI only has a Normal type "hidden-power", so the type written in the paste
+    // ("Hidden Power [Fire]") is lost. Say so, rather than show Normal coverage silently.
+    if (readsMoves && resolved.moves.includes("hidden-power")) {
+      notes.push(`${resolved.name}'s hidden power is counted as normal type`);
+    }
+    pokemon.push(resolved);
+  }
+  return { pokemon, notes };
+}
+
+// A pokepast.es link, such as "https://pokepast.es/5c69fd4d0f100991". The "https://"
+// and anything after the paste's id (such as "/raw") are optional.
+const POKEPASTE_LINK =
+  /^(?:https?:\/\/)?(?:www\.)?pokepast\.es\/([0-9a-z]+)(?:\/\S*)?$/i;
+
+// Returns the paste id from a pokepast.es link, or "" when the text is not one.
+function pokepasteIdFromLink(text) {
+  const match = text.trim().match(POKEPASTE_LINK);
+  if (match === null) {
+    return "";
+  }
+  return match[1];
+}
+
+// Loads a paste's team as Showdown text. pokepast.es lets other sites read the "/raw"
+// version of a paste (but not its normal page).
+async function fetchPokepaste(id) {
+  const response = await fetch("https://pokepast.es/" + id + "/raw");
+  if (!response.ok) {
+    throw new Error("HTTP " + response.status);
+  }
+  return response.text();
+}
+
+// Counts imports, so that only the latest one fills the team: a paste that is slow to
+// load must not replace a team imported (or reset) after it was asked for.
+let latestTeamImport = 0;
+
+// Empties the import box, and stops an import that is still loading from filling the
+// team. Called by the pages' reset buttons.
+function clearTeamImport() {
+  latestTeamImport += 1;
+  document.getElementById("import-text").value = "";
+  document.getElementById("import-status").textContent = "";
+}
+
+// Wires up a page's import box (#import-text, #import-button, #import-status).
+// applyTeam(pokemon) fills the page's form with the imported Pokémon and calculates.
+// readsMoves: see importShowdownTeam.
+function bindTeamImport(applyTeam, readsMoves) {
+  const textBox = document.getElementById("import-text");
+  const status = document.getElementById("import-status");
+
+  bindClick("import-button", async function () {
+    const notReadyMessage = dataNotReadyMessage();
+    if (notReadyMessage !== "") {
+      status.textContent = notReadyMessage;
+      return;
+    }
+
+    latestTeamImport += 1;
+    const importNumber = latestTeamImport;
+
+    let teamText = textBox.value;
+    const pasteId = pokepasteIdFromLink(teamText);
+    if (pasteId !== "") {
+      status.textContent = "loading the pokepaste...";
+      try {
+        teamText = await fetchPokepaste(pasteId);
+      } catch (error) {
+        // A paste that doesn't exist looks the same as no connection here: pokepast.es
+        // doesn't let other sites read its "not found" page.
+        console.warn(
+          "could not load pokepaste " + pasteId + ":",
+          error.message,
+        );
+        if (importNumber === latestTeamImport) {
+          status.textContent =
+            "could not load that pokepaste - check the link, or paste the team's text instead";
+        }
+        return;
+      }
+    }
+
+    const result = await importShowdownTeam(teamText, readsMoves);
+    if (importNumber !== latestTeamImport) {
+      return;
+    }
+    if (result.pokemon.length === 0) {
+      status.textContent =
+        "no pokémon found - paste a team exported from Pokémon Showdown, or a pokepast.es link";
+      return;
+    }
+
+    const summary = [`imported ${result.pokemon.length} pokémon`];
+    status.textContent = summary.concat(result.notes).join(". ");
+    applyTeam(result.pokemon);
+  });
 }
 
 // Layout
@@ -836,9 +1926,18 @@ function injectLayout() {
   const isHome =
     location.pathname === "/" || location.pathname.endsWith("/index.html");
 
-  let darkChecked = "";
-  if (localStorage.getItem("dark")) {
-    darkChecked = "checked";
+  // Only pages that show sprites get that checkbox. They mark their header with
+  // data-sprites: <div id="site-header" data-sprites></div>
+  const headerEl = document.getElementById("site-header");
+  const showsSprites =
+    headerEl !== null && headerEl.hasAttribute("data-sprites");
+
+  let settings = settingCheckbox(DARK_SETTING, "dark-cb", "dark");
+  if (showsSprites) {
+    settings =
+      settings +
+      " " +
+      settingCheckbox(SPRITES_SETTING, "sprites-cb", "sprites");
   }
 
   let nav = "";
@@ -849,20 +1948,33 @@ function injectLayout() {
   let statusBar = "";
   if (!isHome) {
     statusBar =
-      '<div id="status-bar"><small id="status"></small><progress id="prog" value="0" max="100"></progress></div>';
+      '<div id="status-bar"><small id="status" role="status"></small><progress id="prog" value="0" max="100" aria-label="loading progress"></progress></div>';
   }
 
-  const headerEl = document.getElementById("site-header");
+  // The site name is the page's heading only on the home page. Each tool page has its
+  // own <h1> with the tool's name, right after the header.
+  let titleTag = "div";
+  if (isHome) {
+    titleTag = "h1";
+  }
+
   if (headerEl) {
     headerEl.innerHTML = `
-      <h2>
-        DEXGREP
-        <small class="tagline">Free and open source Pokédex tools that behave kinda like grep</small>
-        <label class="dark-label"><input type="checkbox" id="dark-cb" onchange="toggleDark(this.checked)" ${darkChecked}> dark</label>
-      </h2>
+      <div class="site-title-bar">
+        <${titleTag} class="site-title">
+          DEXGREP
+          <small class="tagline">Free and open source advanced Pokémon teambuilding tools</small>
+        </${titleTag}>
+        <span>${settings}</span>
+      </div>
       ${nav}
       ${statusBar}
     `;
+
+    bindSettingCheckbox(DARK_SETTING, "dark-cb");
+    if (showsSprites) {
+      bindSettingCheckbox(SPRITES_SETTING, "sprites-cb");
+    }
   }
 
   const footerEl = document.getElementById("site-footer");
@@ -870,8 +1982,8 @@ function injectLayout() {
     footerEl.innerHTML = `
       <small>Data from <a href="https://pokeapi.co">PokéAPI</a> and <a href="https://www.smogon.com/">Smogon</a> - this site last updated: ${SITE_UPDATED} - <a href="https://github.com/btenc/dexgrep">README and source</a></small>
       <p class="validators">
-        <a href="https://validator.w3.org/check?uri=referer"><img src="https://www.w3.org/Icons/valid-html401" alt="Valid HTML!"></a>
-        <a href="https://jigsaw.w3.org/css-validator/check/referer"><img src="https://jigsaw.w3.org/css-validator/images/vcss" alt="Valid CSS!"></a>
+        <a href="https://validator.w3.org/check?uri=referer"><img src="${SITE_ROOT_URL}assets/valid-html401.png" alt="Valid HTML!"></a>
+        <a href="https://jigsaw.w3.org/css-validator/check/referer"><img src="${SITE_ROOT_URL}assets/valid-css.png" alt="Valid CSS!"></a>
       </p>
     `;
   }

@@ -5,25 +5,50 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Calculate a breakdown of your Pokémon team's weaknesses and resistances. Free and open source."
+      content="See your Pokémon team's weaknesses and resistances to every type. Import from Showdown or PokéPaste. Free and open source."
     />
-    <title>DEXGREP: Team Type Matchups</title>
+    <title>DEXGREP: Pokémon Team Matchup Calculator</title>
     <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
     <link rel="stylesheet" href="../style.css" />
+    <link rel="canonical" href="https://dexgrep.com/pages/matchups.html" />
+    <!-- Link previews (Discord, Reddit, X, iMessage, ...). The image is 1200x630. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="DEXGREP" />
+    <meta
+      property="og:title"
+      content="DEXGREP: Pokémon Team Matchup Calculator"
+    />
+    <meta
+      property="og:description"
+      content="See your Pokémon team's weaknesses and resistances to every type. Import from Showdown or PokéPaste. Free and open source."
+    />
+    <meta property="og:url" content="https://dexgrep.com/pages/matchups.html" />
+    <meta
+      property="og:image"
+      content="https://dexgrep.com/assets/og-matchups.png"
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="DEXGREP Team Matchup Calculator, with a Rotom-Wash sprite: your Pokémon team's weaknesses and resistances. Import from Showdown or PokéPaste."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
     <noscript
       >This site unfortunately relies heavily on JavaScript. Please enable it to
       use DEXGREP.</noscript
     >
-    <div id="site-header"></div>
+    <div id="site-header" data-sprites></div>
+    <h1 class="page-title">Pokémon Team Matchup Calculator</h1>
 
     <fieldset>
       <legend>
-        GENERATION MECHANICS (applies historical types, abilities, and type
-        chart)
+        GENERATION MECHANICS (limits dex#, applies historical types, abilities,
+        and type chart)
       </legend>
-      <select id="gen-select" onchange="onMatchupsGenChange(this.value)">
+      <select id="gen-select" aria-label="generation">
         <option value="">none</option>
         <option value="1">gen 1 (RBY)</option>
         <option value="2">gen 2 (GSC)</option>
@@ -41,17 +66,32 @@
 
     <fieldset>
       <legend>ENTER TEAM</legend>
+      <details class="import-team">
+        <summary>import a team from Showdown or PokéPaste</summary>
+        <textarea
+          id="import-text"
+          rows="8"
+          aria-label="team to import: Pokémon Showdown text, or a pokepast.es link"
+          placeholder="paste a team exported from Pokémon Showdown, or a pokepast.es link"
+          spellcheck="false"
+          autocomplete="off"
+          autocapitalize="none"
+          autocorrect="off"
+        ></textarea>
+        <button id="import-button" data-requires-data>import</button>
+        <small id="import-status" role="status"></small>
+      </details>
       <div id="team-slots"></div>
     </fieldset>
 
     <div>
-      <button onclick="calculateMatchups()" data-requires-data>
+      <button id="calculate-button" data-requires-data>
         <b>calculate [enter]</b>
       </button>
-      <button onclick="resetMatchups()">reset</button>
-      <button onclick="loadExample()">example</button>
-      <button onclick="refreshData()">refresh data</button>
-      <button onclick="shareCurrentURL(this)">share</button>
+      <button id="reset-button">reset</button>
+      <button id="example-button">example</button>
+      <button id="refresh-button">refresh data</button>
+      <button id="share-button">share</button>
     </div>
 
     <p>
@@ -60,6 +100,21 @@
         default, unless entered.</small
       >
     </p>
+
+    <div class="command-line">
+      <span aria-hidden="true">$</span>
+      <input
+        type="text"
+        id="command-input"
+        aria-label="command"
+        placeholder="dexgrep --team tyranitar,rotom-wash:levitate  (type a command and press enter)"
+        spellcheck="false"
+        autocomplete="off"
+        autocapitalize="none"
+        autocorrect="off"
+      />
+    </div>
+    <small id="command-error" class="error-text" role="status"></small>
 
     <div id="matchups-grid"></div>
 
@@ -70,7 +125,7 @@
     <script
       data-goatcounter="https://dexgrep.goatcounter.com/count"
       async
-      src="//gc.zgo.at/count.js"
+      src="https://gc.zgo.at/count.js"
     ></script>
   </body>
 </html>

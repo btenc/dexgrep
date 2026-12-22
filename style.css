@@ -8,6 +8,8 @@ body {
 body.dark {
   background: #1a1a1a;
   color: #ddd;
+  /* Tells the browser to draw its own parts (scrollbars, checkboxes) in dark colours too. */
+  color-scheme: dark;
 }
 body.dark th,
 body.dark td {
@@ -16,13 +18,26 @@ body.dark td {
 body.dark fieldset {
   border-color: #555;
 }
+/* The browser's default link blues are too dark to read on the dark background. */
+body.dark a {
+  color: #8ab4f8;
+}
+body.dark a:visited {
+  color: #c58af9;
+}
 button {
   margin-top: 2px;
   margin-right: 4px;
 }
 
+/* Keep a checkbox on the same line as its text on narrow screens. */
+label {
+  white-space: nowrap;
+}
+
 body.dark input,
 body.dark select,
+body.dark textarea,
 body.dark button {
   background: #2a2a2a;
   color: #ddd;
@@ -30,6 +45,27 @@ body.dark button {
 }
 body.dark .filter-row {
   border-color: #444;
+}
+
+/* Header: "DEXGREP  tagline  [ ] dark [ ] sprites". The settings sit beside the
+   site name rather than inside it, so they are not read out as part of a heading. */
+.site-title-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  margin: 16px 0;
+}
+.site-title {
+  font-size: 1.5em;
+  font-weight: bold;
+  margin: 0;
+}
+
+/* The tool's name at the top of each tool page. */
+.page-title {
+  font-size: 16px;
+  margin: 8px 0;
 }
 
 #status-bar {
@@ -70,7 +106,7 @@ body.loading [data-requires-data] {
   color: #888;
 }
 
-.dark-label {
+.setting-label {
   font-size: 12px;
   font-weight: normal;
 }
@@ -115,16 +151,46 @@ th {
 thead th {
   position: sticky;
   top: 0;
+  z-index: 2;
   background: #fff;
 }
 body.dark thead th {
   background: #1a1a1a;
 }
-#results-table th[onclick] {
+/* Wide tables scroll sideways (on phones especially), so the name column stays in view.
+   It needs a background so the columns scrolling underneath don't show through.
+   (Rows with their own background, such as .agg-row, keep it: their rules are more specific.) */
+.sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: #fff;
+}
+body.dark .sticky-col {
+  background: #1a1a1a;
+}
+/* The name header sticks to the top and the left, so it goes above both. */
+thead th.sticky-col {
+  z-index: 3;
+}
+/* Sortable column headers are buttons (so they work with the keyboard),
+   styled to look like the plain header text around them. */
+#results-table .sort-button {
+  font: inherit;
+  text-transform: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
   cursor: pointer;
 }
-#results-table th[onclick]:hover {
+#results-table .sort-button:hover {
   text-decoration: underline;
+}
+
+.error-text {
+  color: red;
 }
 th.sort-asc::after {
   content: " ^";
@@ -202,6 +268,22 @@ th.sort-desc::after {
 .t-fairy {
   color: #c6a;
 }
+/* These five are too dark to read on the dark background, so dark mode lightens them. */
+body.dark .t-fighting {
+  color: #e55;
+}
+body.dark .t-poison {
+  color: #c6c;
+}
+body.dark .t-ghost {
+  color: #a8d;
+}
+body.dark .t-dragon {
+  color: #88f;
+}
+body.dark .t-dark {
+  color: #a98;
+}
 
 .sv {
   text-align: right;
@@ -214,6 +296,37 @@ th.sort-desc::after {
   color: #aaa;
 }
 
+/* Command line above the results: "$ dexgrep --moves ..." */
+.command-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.command-line input {
+  flex: 1;
+  font-family: inherit;
+}
+
+/* Keeps a sprite and the name next to it on one line. */
+.name-col {
+  white-space: nowrap;
+}
+
+/* Sprites are hidden unless the "sprites" setting is on (body.show-sprites). */
+.sprite {
+  display: none;
+}
+body.show-sprites .sprite {
+  display: inline-block;
+  vertical-align: middle;
+  margin: -6px 4px -6px 0;
+}
+/* A sprite that failed to load keeps its space, so names in the column stay lined up. */
+body.show-sprites .sprite.sprite-missing {
+  visibility: hidden;
+}
+
 .validators img {
   width: 88px;
   height: 31px;
@@ -222,6 +335,21 @@ th.sort-desc::after {
 nav {
   margin: 4px 0 8px;
   font-size: 12px;
+}
+
+/* "import a team from Showdown or PokéPaste" box, above the team slots */
+.import-team {
+  margin-bottom: 6px;
+}
+.import-team summary {
+  cursor: pointer;
+}
+.import-team textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 4px 0;
+  font-family: inherit;
 }
 
 /* Home page tool list */
@@ -233,6 +361,37 @@ nav {
 }
 .tool-list li {
   margin-bottom: 10px;
+}
+
+/* Home page random Pokémon: "$ dexgrep --random" and its result */
+.random-pokemon {
+  margin-top: 12px;
+  font-size: 12px;
+}
+.random-pokemon-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.random-pokemon-result img {
+  image-rendering: pixelated;
+}
+/* The button sits under the name, so it stays in the same place whatever the name's length. */
+.random-pokemon-name {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+/* Result section headings, styled like the form's legends:
+   "TYPE COVERAGE <small>17 of 18 types hit super effectively</small>" */
+.output-heading {
+  font-size: 13px;
+  margin: 18px 0 4px;
+}
+.output-heading small {
+  font-weight: normal;
 }
 
 /* Team grids */
@@ -353,7 +512,21 @@ body.dark .agg-row td.agg-r3 {
     padding: 6px;
   }
 
-  h2 {
+  /* Safari on iPhone zooms the whole page in when a field with text smaller than
+     16px is tapped. 16px stops that. */
+  input,
+  select,
+  textarea {
     font-size: 16px;
+  }
+
+  .site-title {
+    font-size: 16px;
+  }
+
+  /* Bigger buttons are easier to tap ("x", "+ or" and "- row" are small otherwise). */
+  button {
+    min-height: 40px;
+    min-width: 40px;
   }
 }

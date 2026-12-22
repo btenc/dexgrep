@@ -5,11 +5,35 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Free, open source Pokédex and teambuilding tools that behave kinda like grep. A highly configurable Pokémon search and sort tool, and a team defensive matchup calculator."
+      content="Advanced Pokémon teambuilding tools: Pokémon search, team matchups and team coverage. Free and open source."
     />
-    <title>DEXGREP: Home</title>
+    <title>DEXGREP: Advanced Pokémon teambuilding tools</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="style.css" />
+    <link rel="canonical" href="https://dexgrep.com/" />
+    <!-- Link previews (Discord, Reddit, X, iMessage, ...). The image is 1200x630. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="DEXGREP" />
+    <meta
+      property="og:title"
+      content="DEXGREP: Advanced Pokémon teambuilding tools"
+    />
+    <meta
+      property="og:description"
+      content="Advanced Pokémon teambuilding tools: Pokémon search, team matchups and team coverage. Free and open source."
+    />
+    <meta property="og:url" content="https://dexgrep.com/" />
+    <meta
+      property="og:image"
+      content="https://dexgrep.com/assets/og-home.png"
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="DEXGREP, with a Poké Ball sprite: advanced Pokémon teambuilding tools. Pokémon Search, Team Matchup Calculator and Team Coverage Calculator."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
     <noscript
@@ -19,8 +43,15 @@
     <div id="site-header"></div>
 
     <p>
-      <small>New: Pokémon champions moveset awareness!</small>
+      <small
+        >New: a team coverage calculator, Showdown and PokéPaste team import for
+        both team calculators, Pokémon sprites (tick "sprites" at the top of any
+        tool), a command line you can type queries into, and a random Pokémon
+        below!</small
+      >
     </p>
+
+    <div id="random-pokemon" class="random-pokemon" hidden></div>
 
     <ul class="tool-list">
       <li>
@@ -29,11 +60,21 @@
         <small>highly configurable Pokémon search and sort tool</small>
       </li>
       <li>
-        <a href="pages/matchups.html"><b>Team Matchup Calculator</b></a>
+        <a href="pages/matchups.html"><b>Pokémon Team Matchup Calculator</b></a>
         <br />
         <small
-          >calculate a breakdown of your team's weaknesses and
+          >calculate a breakdown of your Pokémon team's weaknesses and
           resistances</small
+        >
+      </li>
+      <li>
+        <a href="pages/coverage.html"
+          ><b>Pokémon Team Coverage Calculator</b></a
+        >
+        <br />
+        <small
+          >check your team's moves for type coverage, and find which Pokémon in
+          a Smogon format they can't hit super effectively</small
         >
       </li>
     </ul>
@@ -41,10 +82,11 @@
     <div id="site-footer"></div>
 
     <script src="js/shared.js"></script>
+    <script src="js/home.js"></script>
     <script
       data-goatcounter="https://dexgrep.goatcounter.com/count"
       async
-      src="//gc.zgo.at/count.js"
+      src="https://gc.zgo.at/count.js"
     ></script>
   </body>
 </html>

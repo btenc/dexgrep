@@ -5,25 +5,47 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Highly configurable Pokémon search and sort tool. Free and open source."
+      content="Search and sort every Pokémon by type, moves, abilities, matchups, stats and usage. Free and open source."
     />
     <title>DEXGREP: Pokémon Search</title>
     <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
     <link rel="stylesheet" href="../style.css" />
+    <link rel="canonical" href="https://dexgrep.com/pages/search.html" />
+    <!-- Link previews (Discord, Reddit, X, iMessage, ...). The image is 1200x630. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="DEXGREP" />
+    <meta property="og:title" content="DEXGREP: Pokémon Search" />
+    <meta
+      property="og:description"
+      content="Search and sort every Pokémon by type, moves, abilities, matchups, stats and usage. Free and open source."
+    />
+    <meta property="og:url" content="https://dexgrep.com/pages/search.html" />
+    <meta
+      property="og:image"
+      content="https://dexgrep.com/assets/og-search.png"
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="DEXGREP Pokémon Search, with an Incineroar sprite: filter every Pokémon by type, moves, abilities, matchups, stats and usage."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
     <noscript
       >This site unfortunately relies heavily on JavaScript. Please enable it to
       use DEXGREP.</noscript
     >
-    <div id="site-header"></div>
+    <div id="site-header" data-sprites></div>
+    <h1 class="page-title">Pokémon Search</h1>
 
     <fieldset>
       <legend>
         GENERATION MECHANICS (limits dex#, learnsets, types, abilities, and base
         stats)
       </legend>
-      <select id="gen-select" onchange="onGenChange(this.value)">
+      <select id="gen-select" aria-label="generation">
         <option value="">none</option>
         <option value="1">gen 1 (RBY)</option>
         <option value="2">gen 2 (GSC)</option>
@@ -44,19 +66,19 @@
         NAME / FORM (rows are AND-ed, strings within a row are OR-ed)
       </legend>
       <div id="name-rows"></div>
-      <button onclick="addNameFilter()">+ row</button>
+      <button id="add-name-row">+ row</button>
     </fieldset>
 
     <fieldset>
       <legend>TYPE (rows are AND-ed, types within a row are OR-ed)</legend>
       <div id="pokemon-type-rows"></div>
-      <button onclick="addPokemonTypeRow()">+ row</button>
+      <button id="add-pokemon-type-row">+ row</button>
     </fieldset>
 
     <fieldset>
       <legend>MOVES (rows are AND-ed, moves within a row are OR-ed)</legend>
       <div id="move-rows"></div>
-      <button onclick="addMoveRow()">+ row</button>
+      <button id="add-move-row">+ row</button>
     </fieldset>
 
     <fieldset>
@@ -65,7 +87,7 @@
         ability-modified)
       </legend>
       <div id="type-rows"></div>
-      <button onclick="addTypeRow()">+ row</button>
+      <button id="add-type-row">+ row</button>
     </fieldset>
 
     <fieldset>
@@ -74,13 +96,13 @@
         columns)
       </legend>
       <div id="ability-rows"></div>
-      <button onclick="addAbility()">+ or</button>
+      <button id="add-ability">+ or</button>
     </fieldset>
 
     <fieldset>
       <legend>STATS (rows are AND-ed)</legend>
       <div id="stat-rows"></div>
-      <button onclick="addStat()">+ row</button>
+      <button id="add-stat-row">+ row</button>
     </fieldset>
 
     <fieldset>
@@ -96,28 +118,24 @@
           -1500/-1630/-1760 = that rating or higher only</small
         >
       </legend>
-      <select id="format-month" onchange="onFormatMonthChange(this.value)">
+      <select id="format-month" aria-label="usage month">
         <option value="">month</option>
       </select>
-      <select id="format-id" onchange="onFormatChange(this.value)">
+      <select id="format-id" aria-label="usage format">
         <option value="">format</option>
       </select>
       <label
-        ><input
-          type="checkbox"
-          id="format-all-cutoffs"
-          onchange="onFormatCutoffToggle(this.checked)"
-        />
-        all suffix options</label
+        ><input type="checkbox" id="format-all-cutoffs" /> all suffix
+        options</label
       >
-      <button onclick="clearFormat()">clear</button>
+      <button id="format-clear">clear</button>
 
-      <small id="format-status"></small>
+      <small id="format-status" role="status"></small>
     </fieldset>
 
     <fieldset>
       <legend>SORT (or click headers on table below)</legend>
-      <select id="sort-stat">
+      <select id="sort-stat" aria-label="sort by">
         <option value="id">dex#</option>
         <option value="hp">hp</option>
         <option value="atk">atk</option>
@@ -128,40 +146,73 @@
         <option value="bst">bst</option>
         <option value="usage">usage%</option>
       </select>
-      <select id="sort-dir">
+      <select id="sort-dir" aria-label="sort direction">
         <option value="asc">asc</option>
         <option value="desc">desc</option>
       </select>
     </fieldset>
 
     <div>
-      <button onclick="runQuery()" data-requires-data>
+      <button id="run-button" data-requires-data>
         <b>run [enter]</b>
       </button>
-      <button onclick="reset()">reset</button>
-      <button onclick="loadExample()">example</button>
-      <button onclick="refreshData()">refresh data</button>
-      <button onclick="shareCurrentURL(this)">share</button>
+      <button id="reset-button">reset</button>
+      <button id="example-button">example</button>
+      <button id="refresh-button">refresh data</button>
+      <button id="share-button">share</button>
     </div>
 
-    <p id="result-count"></p>
+    <div class="command-line">
+      <span aria-hidden="true">$</span>
+      <input
+        type="text"
+        id="command-input"
+        aria-label="command"
+        placeholder="dexgrep --moves thunderbolt.stab --sort spatk.desc  (type a command and press enter)"
+        spellcheck="false"
+        autocomplete="off"
+        autocapitalize="none"
+        autocorrect="off"
+      />
+    </div>
+    <small id="command-error" class="error-text" role="status"></small>
+
+    <p id="result-count" role="status"></p>
     <div id="table-wrapper">
       <table id="results-table">
         <thead>
           <tr>
-            <th onclick="sortBy('id')" id="th-id">#</th>
-            <th>name</th>
+            <th id="th-id">
+              <button class="sort-button" data-sort="id">#</button>
+            </th>
+            <th class="name-col sticky-col">name</th>
             <th>form</th>
             <th>type</th>
             <th>abilities</th>
-            <th onclick="sortBy('hp')" id="th-hp">hp</th>
-            <th onclick="sortBy('atk')" id="th-atk">atk</th>
-            <th onclick="sortBy('def')" id="th-def">def</th>
-            <th onclick="sortBy('spatk')" id="th-spatk">sp.atk</th>
-            <th onclick="sortBy('spdef')" id="th-spdef">sp.def</th>
-            <th onclick="sortBy('speed')" id="th-speed">spd</th>
-            <th onclick="sortBy('bst')" id="th-bst">bst</th>
-            <th onclick="sortBy('usage')" id="th-usage">usage%</th>
+            <th id="th-hp">
+              <button class="sort-button" data-sort="hp">hp</button>
+            </th>
+            <th id="th-atk">
+              <button class="sort-button" data-sort="atk">atk</button>
+            </th>
+            <th id="th-def">
+              <button class="sort-button" data-sort="def">def</button>
+            </th>
+            <th id="th-spatk">
+              <button class="sort-button" data-sort="spatk">sp.atk</button>
+            </th>
+            <th id="th-spdef">
+              <button class="sort-button" data-sort="spdef">sp.def</button>
+            </th>
+            <th id="th-speed">
+              <button class="sort-button" data-sort="speed">spd</button>
+            </th>
+            <th id="th-bst">
+              <button class="sort-button" data-sort="bst">bst</button>
+            </th>
+            <th id="th-usage">
+              <button class="sort-button" data-sort="usage">usage%</button>
+            </th>
             <th title="immune (0x)">0x</th>
             <th title="quarter damage (0.25x)">0.25x</th>
             <th title="half damage (0.5x)">0.5x</th>
@@ -182,7 +233,7 @@
     <script
       data-goatcounter="https://dexgrep.goatcounter.com/count"
       async
-      src="//gc.zgo.at/count.js"
+      src="https://gc.zgo.at/count.js"
     ></script>
   </body>
 </html>
