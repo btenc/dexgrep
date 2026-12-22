@@ -28,7 +28,7 @@ function renderRandomPokemon(id, name) {
     "pages/search.html?name=" + encodeURIComponent("is:" + name);
 
   return `
-    <div>$ ${COMMAND_NAME} --random</div>
+    <div class="random-pokemon-command">$ ${COMMAND_NAME} --random</div>
     <div class="random-pokemon-result">
       <img src="${spriteURL}" alt="" width="96" height="96" />
       <div class="random-pokemon-name">
@@ -47,18 +47,19 @@ async function showRandomPokemon() {
   try {
     name = await fetchPokemonName(id);
   } catch (error) {
-    // No connection or PokeAPI is down. The box starts hidden, so on the first try it
-    // stays hidden (the page works fine without it). After that, the current Pokémon
-    // stays on screen and the "another" button says it failed.
+    // No connection or PokeAPI is down. On the first try nothing is shown yet, so the
+    // empty box is hidden (the page works fine without it). After that, the current
+    // Pokémon stays on screen and the "another" button says it failed.
     console.warn("could not load a random pokemon:", error.message);
     const againButton = document.getElementById("random-pokemon-again");
     if (againButton !== null) {
       flashButtonText(againButton, "failed");
+    } else {
+      box.hidden = true;
     }
     return;
   }
 
-  box.hidden = false;
   box.innerHTML = renderRandomPokemon(id, name);
   bindClick("random-pokemon-again", showRandomPokemon);
 }

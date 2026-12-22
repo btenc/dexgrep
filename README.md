@@ -143,6 +143,14 @@ Before pushing:
 npx prettier@latest . --write
 ```
 
+To check that every name the site maps matches PokéAPI (`js/slug-map.json`, the Pokédex lists in `filters/`, and every Pokémon, move and ability name from Pokémon Showdown):
+
+```bash
+node scripts/check-data.mjs
+```
+
+It needs an internet connection, and lists any name that doesn't match. Run it after changing `js/slug-map.json` or `filters/`, and now and then to catch new names from Showdown.
+
 ### Guidelines
 
 - Any logic that could reasonably apply to more than one tool should live in `shared.js`: please pull the generic part out rather than duplicating it.
@@ -160,7 +168,7 @@ Drop a JSON file (array of PokéAPI slugs) into `filters/` and add an entry to `
 { "id": "your-filter", "name": "Display Name", "category": "Category Name" }
 ```
 
-The optional `gen` field auto-applies a generation when the filter is selected. The `category` field groups filters into collapsible sections in the UI.
+The optional `gen` field auto-applies a generation when the filter is selected. The `category` field groups filters into collapsible sections in the UI. Then run `node scripts/check-data.mjs` to check that every name in it is a PokéAPI Pokémon.
 
 ## TODO / Issues
 

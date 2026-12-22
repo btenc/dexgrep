@@ -363,15 +363,23 @@ nav {
   margin-bottom: 10px;
 }
 
-/* Home page random Pokémon: "$ dexgrep --random" and its result */
+/* Home page random Pokémon: "$ dexgrep --random" and its result.
+   The empty box keeps the height of the full one (16px command line + 96px sprite),
+   so the page doesn't move down when the Pokémon loads. */
 .random-pokemon {
   margin-top: 12px;
   font-size: 12px;
+  min-height: 112px;
+}
+.random-pokemon-command {
+  height: 16px;
+  line-height: 16px;
 }
 .random-pokemon-result {
   display: flex;
   align-items: center;
   gap: 8px;
+  height: 96px;
 }
 .random-pokemon-result img {
   image-rendering: pixelated;
