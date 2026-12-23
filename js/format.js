@@ -252,7 +252,7 @@ function renderFormatStatus(pokemonCount, unmatchedCount) {
 }
 
 // Counts the slugs that have no match in our Pokemon database, and logs each one.
-// These need a mapping added to js/slug-map.json.
+// These need a mapping added to maps/pokemon.json.
 // Returns 0 if the Pokemon database has not loaded yet (nothing to compare against).
 function countUnmatchedSlugs(usageBySlug, formatId) {
   if (!isReady) {
@@ -267,7 +267,7 @@ function countUnmatchedSlugs(usageBySlug, formatId) {
     if (!databaseSlugs.has(slug)) {
       unmatched += 1;
       console.error(
-        `[format] "${slug}" not in database (${usageYearMonth}/${formatId}) - add to js/slug-map.json`,
+        `[format] "${slug}" not in database (${usageYearMonth}/${formatId}) - add to maps/pokemon.json`,
       );
     }
   }
@@ -293,9 +293,9 @@ async function onFormatChange(formatId) {
   usageLoading = true;
   statusEl.textContent = "loading...";
   try {
-    // Fetch the slug map and the usage file in parallel.
-    const [map, usageText] = await Promise.all([
-      loadSlugMap(),
+    // Fetch the name maps and the usage file in parallel.
+    const [maps, usageText] = await Promise.all([
+      loadNameMaps(),
       smogonFetch(`${SMOGON_STATS_URL}/${usageYearMonth}/${formatId}.txt`),
     ]);
     if (thisRequest !== latestFormatRequest) {
@@ -306,7 +306,7 @@ async function onFormatChange(formatId) {
     const usageBySlug = new Map(); // Map<pokeapiSlug, pct>
 
     for (const [smogonName, percent] of smogonUsage) {
-      for (const slug of smogonNameToSlugs(smogonName, map)) {
+      for (const slug of smogonNameToSlugs(smogonName, maps.pokemon)) {
         let previousPercent = 0;
         if (usageBySlug.has(slug)) {
           previousPercent = usageBySlug.get(slug);

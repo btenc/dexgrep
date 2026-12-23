@@ -84,7 +84,7 @@ Show an analysis / breakdown of the entered Pokémon team's weaknesses and resis
 1. Optionally select a generation to only allow Pokémon from it, and use its types, abilities, and type chart
 2. Type a Pokémon name into any of the 6 team slots (autocomplete supported)
 3. Optionally enter an ability override in the second field for each slot to account for matchup-modifying abilities (e.g. Levitate, Flash Fire)
-4. Or open **import a team from Showdown or PokéPaste**, paste a team exported from Pokémon Showdown or a pokepast.es link, and press **import**. Each Pokémon and its ability are filled in, and the matchups are calculated. A Pokémon holding its Mega Stone (or the Red / Blue Orb) is entered as its Mega (or Primal) form, with that form's ability. Nicknames, items, EVs, natures and Tera Types don't change type matchups, and are ignored
+4. Or open **import a team from Showdown or PokéPaste**, paste a team exported from Pokémon Showdown or a pokepast.es link, and press **import**. Each Pokémon and its ability are filled in, and the matchups are calculated. A Pokémon holding its Mega Stone (or a form-changing item like the Red Orb or Rusted Sword) is entered as that form, with that form's ability. Nicknames, items, EVs, natures and Tera Types don't change type matchups, and are ignored
 5. Press **calculate** or hit Enter
 6. Use **share** to copy a URL that restores the current result table
 7. Tick **sprites** in the header to show Pokémon sprites in the grid
@@ -107,7 +107,7 @@ Check a Pokémon team's offensive coverage, and find the Pokémon its moves can'
 
 1. Optionally select a generation (which also checks that each move existed in it), and a Smogon format to only check the Pokémon used in it
 2. Enter up to 4 moves for each of the 6 team slots (autocomplete supported). Pokémon names are optional, and label the results
-3. Or open **import a team from Showdown or PokéPaste**, paste a team exported from Pokémon Showdown or a pokepast.es link, and press **import**. Each Pokémon and its moves are filled in, and the coverage is calculated. A Pokémon holding its Mega Stone (or the Red / Blue Orb) is entered as its Mega (or Primal) form. Hidden Power counts as Normal type, because the move data has a single Hidden Power
+3. Or open **import a team from Showdown or PokéPaste**, paste a team exported from Pokémon Showdown or a pokepast.es link, and press **import**. Each Pokémon and its moves are filled in, and the coverage is calculated. A Pokémon holding its Mega Stone (or a form-changing item like the Red Orb or Rusted Sword) is entered as that form. Hidden Power counts as Normal type, because the move data has a single Hidden Power
 4. Press **calculate** or hit Enter
 5. Use **share** to copy a URL that restores the current team
 6. Tick **sprites** in the header to show Pokémon sprites in the results
@@ -136,20 +136,27 @@ Usage stats are fetched live from [Smogon](https://www.smogon.com/stats/) when a
 
 ## Development
 
-All files formatted with [Prettier](https://prettier.io) using the default config.
-Before pushing:
+Format with [Prettier](https://prettier.io) (default config) before pushing:
 
 ```bash
 npx prettier@latest . --write
 ```
 
-To check that every name the site maps matches PokéAPI (`js/slug-map.json`, the Pokédex lists in `filters/`, and every Pokémon, move and ability name from Pokémon Showdown):
+### Name maps
+
+Smogon and Showdown names mostly become PokéAPI names by lowercasing and replacing spaces with `-`. The files in `maps/` list the exceptions:
+
+- `maps/pokemon.json`: Pokémon names (`"Mr. Mime": "mr-mime"`), for usage stats and team import
+- `maps/moves.json`: move names (`"Vise Grip": "vice-grip"`), for team import
+- `maps/items.json`: held items that change a Pokémon's form in battle (Red Orb: Groudon → `groudon-primal`), for team import. Mega Stones are found by name, so they need no entry
+
+### Checking the data
 
 ```bash
 node scripts/check-data.mjs
 ```
 
-It needs an internet connection, and lists any name that doesn't match. Run it after changing `js/slug-map.json` or `filters/`, and now and then to catch new names from Showdown.
+Checks `maps/` and `filters/` against PokéAPI, Showdown and Smogon's latest usage stats, and lists any name that is missing or maps to the wrong Pokémon. GitHub also runs it weekly and on pushes that touch those files.
 
 ### Guidelines
 
@@ -168,9 +175,4 @@ Drop a JSON file (array of PokéAPI slugs) into `filters/` and add an entry to `
 { "id": "your-filter", "name": "Display Name", "category": "Category Name" }
 ```
 
-The optional `gen` field auto-applies a generation when the filter is selected. The `category` field groups filters into collapsible sections in the UI. Then run `node scripts/check-data.mjs` to check that every name in it is a PokéAPI Pokémon.
-
-## TODO / Issues
-
-- Add more filters (Smogon tiers, generation dex lists, etc.)
-- More cool stuff!
+The optional `gen` field auto-applies a generation when the filter is selected. The `category` field groups filters into collapsible sections in the UI. Then run the data check.

@@ -1,0 +1,37 @@
+name: Data check
+
+# Checks that the names the site depends on still match PokéAPI and Pokémon Showdown.
+# Those sites change on their own schedule (new Pokémon, moves and abilities), so this
+# runs every week, not just when our files change. GitHub emails you when it fails.
+on:
+  schedule:
+    # Every Monday at 06:17 UTC. (Not on the hour: GitHub delays busy times.)
+    - cron: "17 6 * * 1"
+  # Adds a "Run workflow" button on the Actions tab.
+  workflow_dispatch:
+  # Also run when a change touches the names or the code that converts them.
+  push:
+    branches: ["main"]
+    paths:
+      - "maps/**"
+      - "js/shared.js"
+      - "js/format.js"
+      - "filters/**"
+      - "scripts/check-data.mjs"
+
+jobs:
+  check-data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check names against PokéAPI and Showdown
+        run: node scripts/check-data.mjs

@@ -1,6 +1,6 @@
 // Constants
 
-const SITE_UPDATED = "2026-12-22";
+const SITE_UPDATED = "2026-12-23";
 
 // The site's root folder (one level up from js/), as a full URL. Used to link to files such
 // as images from any page, since pages live both at the root and in pages/.
@@ -1019,39 +1019,75 @@ function pokeapiName(pokemon) {
   return pokemon.baseName;
 }
 
-// Smogon and Pokémon Showdown name Pokémon the same way ("Rotom-Wash", "Mr. Rime").
-// slug-map.json handles the names that don't directly convert to PokeAPI slugs (e.g.
-// "Mr. Mime" -> "mr-mime", "Aegislash" -> "aegislash-shield"), including a few forms only
-// Showdown's team exports use ("Greninja-Bond"). Everything else is lowercased, with
-// spaces replaced by "-".
+// Name maps
+//
+// Smogon and Pokémon Showdown names mostly turn into PokeAPI names by a simple rule:
+// lowercase, with spaces replaced by "-" ("Rotom-Wash" -> "rotom-wash"). The files in
+// maps/ list the names the rule gets wrong:
+//   maps/pokemon.json  Pokémon names ("Mr. Mime" -> "mr-mime", "Aegislash" -> both
+//                      "aegislash-shield" and "aegislash-blade"), used by usage stats
+//                      and team import
+//   maps/moves.json    move names ("Vise Grip" -> "vice-grip"), used by team import
+//   maps/items.json    held items, other than Mega Stones, that change a Pokémon's form
+//                      in battle ("Red Orb": Groudon -> "groudon-primal"), used by
+//                      team import
+// scripts/check-data.mjs checks all three against PokeAPI, Showdown and Smogon.
 
-const SLUG_MAP_URL = SITE_ROOT_URL + "js/slug-map.json";
-let slugMap = null;
+const NAME_MAP_FILES = {
+  pokemon: "maps/pokemon.json",
+  moves: "maps/moves.json",
+  items: "maps/items.json",
+};
+let nameMaps = null;
 
-async function loadSlugMap() {
-  if (slugMap) {
-    return slugMap;
-  }
+// Downloads one map from maps/, or returns null if it can't.
+async function loadNameMap(path) {
   try {
-    slugMap = await fetchJSON(SLUG_MAP_URL);
-    return slugMap;
+    return await fetchJSON(SITE_ROOT_URL + path);
   } catch (error) {
-    // Names then fall back to the default conversion. The failure isn't remembered,
-    // so the next call tries to load the map again.
-    console.warn("could not load slug-map.json:", error.message);
-    return {};
+    console.warn("could not load " + path + ":", error.message);
+    return null;
   }
 }
 
-// Converts a Smogon display name to one or more PokeAPI slugs.
+// Returns all three maps: { pokemon, moves, items }, downloading them the first time.
+// A map that can't be downloaded is empty, so its names fall back to the simple rule.
+// The failure isn't remembered, so the next call tries to download it again.
+async function loadNameMaps() {
+  if (nameMaps !== null) {
+    return nameMaps;
+  }
+  const keys = Object.keys(NAME_MAP_FILES);
+  const downloaded = await Promise.all(
+    keys.map(function (key) {
+      return loadNameMap(NAME_MAP_FILES[key]);
+    }),
+  );
+  const maps = {};
+  let allLoaded = true;
+  keys.forEach(function (key, index) {
+    if (downloaded[index] === null) {
+      maps[key] = {};
+      allLoaded = false;
+    } else {
+      maps[key] = downloaded[index];
+    }
+  });
+  if (allLoaded) {
+    nameMaps = maps;
+  }
+  return maps;
+}
+
+// Converts a Smogon display name to one or more PokeAPI slugs, using maps/pokemon.json.
 // Returns an array: usually one slug, sometimes two (e.g. gender forms), never zero
-// (unless the name is explicitly mapped to null in slug-map.json, meaning we have
+// (unless the name is explicitly mapped to null in maps/pokemon.json, meaning we have
 // no mapping for it yet).
 function smogonNameToSlugs(name, map) {
   if (Object.hasOwn(map, name)) {
     const mapped = map[name];
     if (mapped === null) {
-      return []; // known gap - needs an entry in slug-map.json
+      return []; // known gap - needs an entry in maps/pokemon.json
     }
     if (Array.isArray(mapped)) {
       return mapped;
@@ -1622,23 +1658,18 @@ function showdownNameToSlug(name) {
     .replace(/\s+/g, "-");
 }
 
-// Moves that Showdown and PokeAPI spell differently (the games renamed Vice Grip in gen 8).
-const SHOWDOWN_MOVE_SLUGS = {
-  "vise-grip": "vice-grip",
-};
-
-// Turns a Showdown move name into a PokeAPI slug. Hidden Power is written with its type,
+// Turns a Showdown move name into a PokeAPI slug, using maps/moves.json for the moves
+// Showdown and PokeAPI spell differently. Hidden Power is written with its type,
 // "Hidden Power [Fire]" (or "Hidden Power Fire" in older pastes), but PokeAPI has a single
 // "hidden-power" move.
-function showdownMoveToSlug(name) {
+function showdownMoveToSlug(name, moveMap) {
   if (name.toLowerCase().startsWith("hidden power")) {
     return "hidden-power";
   }
-  const slug = showdownNameToSlug(name);
-  if (SHOWDOWN_MOVE_SLUGS[slug] !== undefined) {
-    return SHOWDOWN_MOVE_SLUGS[slug];
+  if (Object.hasOwn(moveMap, name)) {
+    return moveMap[name];
   }
-  return slug;
+  return showdownNameToSlug(name);
 }
 
 // Turns a Showdown ability name into a PokeAPI slug. Sets from generations without
@@ -1717,20 +1748,37 @@ function findPokemonByExactName(slug) {
   return null;
 }
 
+// Finds a held item in maps/items.json, ignoring upper and lower case.
+// Returns its entry, { holders, form }, or null.
+function findItemForm(itemMap, item) {
+  const itemName = item.toLowerCase();
+  for (const [mappedItem, itemForm] of Object.entries(itemMap)) {
+    if (mappedItem.toLowerCase() === itemName) {
+      return itemForm;
+    }
+  }
+  return null;
+}
+
 // Returns the form a Pokémon changes into in battle because of its held item, or null:
-// a Mega Stone gives its Mega form, and the Red / Blue Orb give Primal Groudon / Kyogre.
+// a Mega Stone gives its Mega form, and the items in maps/items.json give theirs
+// (Primal Groudon, Crowned Zacian...), but only for the Pokémon listed as holders.
 // Mega Stones are named after their Pokémon ("Venusaurite", "Charizardite X"), so the
 // form is found by name: "<pokemon>-mega", with "-x", "-y" or "-z" for stones with a
 // letter. Items that only look like a stone (Eviolite) find no form, so nothing changes.
-function battleFormForItem(pokemon, item) {
+function battleFormForItem(pokemon, item, itemMap) {
   if (pokemon === null) {
     return null;
   }
 
   const itemName = item.toLowerCase();
   const candidates = [];
-  if (itemName === "red orb" || itemName === "blue orb") {
-    candidates.push(pokemon.baseName + "-primal");
+  const itemForm = findItemForm(itemMap, item);
+  if (itemForm !== null) {
+    if (!itemForm.holders.includes(pokeapiName(pokemon))) {
+      return null;
+    }
+    candidates.push(itemForm.form);
   } else {
     const stoneMatch = itemName.match(/ite(?: ([xyz]))?$/);
     if (stoneMatch === null) {
@@ -1756,7 +1804,7 @@ function battleFormForItem(pokemon, item) {
 
 // Showdown writes a few species names with characters PokeAPI and Smogon's stats don't
 // use: "Farfetch’d" (a curly apostrophe) and "Flabébé" (accents). This turns them into
-// "Farfetch'd" and "Flabebe", which slug-map.json and normalizeSlug understand.
+// "Farfetch'd" and "Flabebe", which maps/pokemon.json and normalizeSlug understand.
 function plainSpeciesName(name) {
   return name
     .replace(/’/g, "'")
@@ -1768,10 +1816,11 @@ function plainSpeciesName(name) {
 // A Pokémon holding its Mega Stone (or Primal orb) becomes that form, with the form's
 // own ability; note then describes the change, otherwise it is "".
 // Unknown names are kept as typed, so the tool's own check reports them.
-function resolveShowdownSet(set, map) {
+// maps is what loadNameMaps returns.
+function resolveShowdownSet(set, maps) {
   const species = plainSpeciesName(set.species);
   let speciesSlug = normalizeSlug(species);
-  const mappedSlugs = smogonNameToSlugs(species, map);
+  const mappedSlugs = smogonNameToSlugs(species, maps.pokemon);
   if (mappedSlugs.length > 0) {
     speciesSlug = mappedSlugs[0];
   }
@@ -1784,7 +1833,7 @@ function resolveShowdownSet(set, map) {
 
   let ability = showdownAbilityToSlug(set.ability);
   let note = "";
-  const battleForm = battleFormForItem(pokemon, set.item);
+  const battleForm = battleFormForItem(pokemon, set.item, maps.items);
   if (battleForm !== null) {
     note = `${name} -> ${pokeapiName(battleForm)} (holds ${set.item})`;
     name = pokeapiName(battleForm);
@@ -1796,7 +1845,9 @@ function resolveShowdownSet(set, map) {
     }
   }
 
-  const moves = set.moves.slice(0, MOVES_PER_POKEMON).map(showdownMoveToSlug);
+  const moves = set.moves.slice(0, MOVES_PER_POKEMON).map(function (move) {
+    return showdownMoveToSlug(move, maps.moves);
+  });
   return { name, ability, moves, note };
 }
 
@@ -1804,7 +1855,7 @@ function resolveShowdownSet(set, map) {
 // with at most TEAM_SIZE Pokémon. notes lists anything that was changed or left out.
 // readsMoves is true on pages that use the moves (coverage), which adds notes about them.
 async function importShowdownTeam(text, readsMoves) {
-  const map = await loadSlugMap();
+  const maps = await loadNameMaps();
   const sets = parseShowdownTeam(text);
 
   const notes = [];
@@ -1816,7 +1867,7 @@ async function importShowdownTeam(text, readsMoves) {
 
   const pokemon = [];
   for (const set of sets.slice(0, TEAM_SIZE)) {
-    const resolved = resolveShowdownSet(set, map);
+    const resolved = resolveShowdownSet(set, maps);
     if (resolved.note !== "") {
       notes.push(resolved.note);
     }

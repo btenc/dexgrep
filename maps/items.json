@@ -1,0 +1,10 @@
+{
+  "Red Orb": { "holders": ["groudon"], "form": "groudon-primal" },
+  "Blue Orb": { "holders": ["kyogre"], "form": "kyogre-primal" },
+  "Rusted Sword": { "holders": ["zacian"], "form": "zacian-crowned" },
+  "Rusted Shield": { "holders": ["zamazenta"], "form": "zamazenta-crowned" },
+  "Ultranecrozium Z": {
+    "holders": ["necrozma-dusk", "necrozma-dawn"],
+    "form": "necrozma-ultra"
+  }
+}
