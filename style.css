@@ -537,4 +537,24 @@ body.dark .agg-row td.agg-r3 {
     min-height: 40px;
     min-width: 40px;
   }
+
+  /* Dropdowns and the "import a team" / "Pokédex" toggles get room for a thumb too. */
+  select {
+    min-height: 40px;
+  }
+  summary {
+    padding: 10px 0;
+  }
+  input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* The coverage list shows full form names. A long one ("tauros-paldea-combat-breed")
+     would make the name column take over half the screen, so they wrap at their hyphens
+     instead. (Search shows base names, which are short, so its sprites and names stay on
+     one line.) */
+  #coverage-output .name-col {
+    white-space: normal;
+  }
 }
