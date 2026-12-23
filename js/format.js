@@ -403,6 +403,16 @@ function formatNotReadyMessage() {
   return "smogon usage data failed to load - clear the format and choose it again";
 }
 
+// Returns why the page can't run yet (the Pokémon data or the chosen format isn't
+// loaded), or "" when it can. Checked before running, by the pages with a format.
+function dataOrFormatNotReadyMessage() {
+  const dataMessage = dataNotReadyMessage();
+  if (dataMessage !== "") {
+    return dataMessage;
+  }
+  return formatNotReadyMessage();
+}
+
 // Selects and loads the given month and format.
 async function restoreFormat(yearMonth, formatId) {
   const monthEl = document.getElementById("format-month");

@@ -1,5 +1,3 @@
-let selectedMatchupsGen = 0; // 0 = no generation mechanics; 1-9 = specific generation; CHAMPIONS_GEN (31) = champions tier
-
 // TEAM_SIZE is in shared.js.
 function emptyTeam() {
   const slots = [];
@@ -10,10 +8,6 @@ function emptyTeam() {
 }
 
 let team = emptyTeam();
-
-function onMatchupsGenChange(value) {
-  selectedMatchupsGen = parseGen(value);
-}
 
 // Name for a generation in messages. 0 means no generation mechanics are selected.
 function genDescription(gen) {
@@ -76,11 +70,11 @@ function slotFromURLText(text) {
 
 // Returns the URL params for the generation and team currently in the form.
 // Used for the share URL and for the command line.
-function teamParamsFromForm() {
+function matchupsParamsFromForm() {
   const params = new URLSearchParams();
 
-  if (selectedMatchupsGen) {
-    params.set("gen", selectedMatchupsGen);
+  if (selectedGen) {
+    params.set("gen", selectedGen);
   }
 
   const teamParam = teamParamFromSlotTexts(team.map(slotToURLText));
@@ -91,18 +85,10 @@ function teamParamsFromForm() {
   return params;
 }
 
-// Saves the team into the URL query string and the command line.
-function pushTeamToURL() {
-  const params = teamParamsFromForm();
-  setURLParams(params);
-  showCommand(params);
-}
-
 // Fills in the form from URL params (from the page URL or a typed command).
 // Anything not in the params goes back to its default (no generation, empty slots).
-function loadTeamFromParams(params) {
-  selectedMatchupsGen = parseGen(params.get("gen"));
-  setGenSelectValue(selectedMatchupsGen);
+function loadMatchupsFromParams(params) {
+  setSelectedGen(parseGen(params.get("gen")));
 
   team = slotTextsFromTeamParam(params.get("team")).map(slotFromURLText);
   renderTeamInputs();
@@ -207,7 +193,7 @@ function calculateMatchups() {
     return;
   }
 
-  const gen = selectedMatchupsGen;
+  const gen = selectedGen;
 
   const resolved = team
     .filter((slot) => slot.name.trim())
@@ -224,14 +210,14 @@ function calculateMatchups() {
     return;
   }
 
-  pushTeamToURL();
+  saveFormToURL(matchupsParamsFromForm);
   renderMatchupsGrid(resolved, gen);
 }
 
 // Shows the matchups table, empty, with a message in place of its rows,
 // e.g. "calculate to see results".
-function showMatchupsMessage(message) {
-  const types = typesExistingInGen(selectedMatchupsGen);
+function showResultsMessage(message) {
+  const types = typesExistingInGen(selectedGen);
   renderTeamGrid(
     "matchups-grid",
     types,
@@ -261,29 +247,20 @@ function renderMatchupsGrid(resolved, gen) {
     })
     .join("");
 
-  const WEAK_CLASSES = ["", "agg-w1", "agg-w2", "agg-w3"];
-  const RESIST_CLASSES = ["", "agg-r1", "agg-r2", "agg-r3"];
+  // For each type: how many team members are weak to it, and how many resist it.
+  const weakCounts = typesToShow.map(function (attackType) {
+    return resolved.filter(function (slot) {
+      return typeEffectiveness(attackType, slot.pokemon, gen) >= 2;
+    }).length;
+  });
+  const resistCounts = typesToShow.map(function (attackType) {
+    return resolved.filter(function (slot) {
+      return typeEffectiveness(attackType, slot.pokemon, gen) <= 0.5;
+    }).length;
+  });
 
-  const weakCells = typesToShow
-    .map((attackType) => {
-      const count = resolved.filter(
-        (slot) => typeEffectiveness(attackType, slot.pokemon, gen) >= 2,
-      ).length;
-      return `<td class="${WEAK_CLASSES[Math.min(count, 3)]}">${count}</td>`;
-    })
-    .join("");
-
-  const resistCells = typesToShow
-    .map((attackType) => {
-      const count = resolved.filter(
-        (slot) => typeEffectiveness(attackType, slot.pokemon, gen) <= 0.5,
-      ).length;
-      return `<td class="${RESIST_CLASSES[Math.min(count, 3)]}">${count}</td>`;
-    })
-    .join("");
-
-  const weakRow = `<tr class="agg-row"><td class="sticky-col"># weak</td>${weakCells}</tr>`;
-  const resistRow = `<tr class="agg-row"><td class="sticky-col"># resist</td>${resistCells}</tr>`;
+  const weakRow = teamGridCountRow("# weak", weakCounts, badCountClass);
+  const resistRow = teamGridCountRow("# resist", resistCounts, goodCountClass);
 
   renderTeamGrid("matchups-grid", typesToShow, rows + weakRow + resistRow);
 }
@@ -298,19 +275,17 @@ function loadExample() {
     { name: "sinistcha", ability: "" },
     { name: "incineroar", ability: "" },
   ];
-  selectedMatchupsGen = 9;
-  setGenSelectValue(9);
+  setSelectedGen(9);
   renderTeamInputs();
-  showMatchupsMessage("calculate to see results");
+  showResultsMessage("calculate to see results");
 }
 
 function resetMatchups() {
   clearTeamImport();
   team = emptyTeam();
-  selectedMatchupsGen = 0;
+  setSelectedGen(0);
   renderTeamInputs();
-  setGenSelectValue(0);
-  showMatchupsMessage("calculate to see results");
+  showResultsMessage("calculate to see results");
   clearURLParams();
 }
 
@@ -319,17 +294,14 @@ function resetMatchups() {
 // handled through bindActions() (see "Event delegation" in shared.js).
 
 function bindControls() {
-  const genSelect = document.getElementById("gen-select");
-  genSelect.addEventListener("change", function () {
-    onMatchupsGenChange(genSelect.value);
-  });
+  bindGenSelect();
 
   bindClick("calculate-button", calculateMatchups);
   bindClick("reset-button", resetMatchups);
   bindClick("example-button", loadExample);
   bindClick("refresh-button", refreshData);
 
-  bindShareButton(teamParamsFromForm);
+  bindShareButton(matchupsParamsFromForm);
 
   bindActions(document.getElementById("team-slots"), {
     "set-name": function (element, row) {
@@ -346,9 +318,9 @@ function bindControls() {
 const MATCHUPS_COMMAND_KEYS = ["gen", "team"];
 
 // When Enter is pressed: copy the command into the form, then calculate.
-// (While typing, loadTeamFromParams alone copies it into the form.)
+// (While typing, loadMatchupsFromParams alone copies it into the form.)
 function runMatchupsCommand(params) {
-  loadTeamFromParams(params);
+  loadMatchupsFromParams(params);
   calculateMatchups();
 }
 
@@ -360,7 +332,7 @@ function applyImportedTeam(importedPokemon) {
     team[index] = { name: pokemon.name, ability: pokemon.ability };
   });
   renderTeamInputs();
-  showCommand(teamParamsFromForm());
+  showCommand(matchupsParamsFromForm());
   calculateMatchups();
 }
 
@@ -369,8 +341,12 @@ function applyImportedTeam(importedPokemon) {
 bindControls();
 bindTeamImport(applyImportedTeam, false);
 bindEnterKey(calculateMatchups);
-bindFormToCommand(teamParamsFromForm);
-bindCommandInput(MATCHUPS_COMMAND_KEYS, loadTeamFromParams, runMatchupsCommand);
+bindFormToCommand(matchupsParamsFromForm);
+bindCommandInput(
+  MATCHUPS_COMMAND_KEYS,
+  loadMatchupsFromParams,
+  runMatchupsCommand,
+);
 
 // Fill in the form and the command line from the page URL straight away. Parameters the
 // page doesn't use (such as tracking ids added by other sites) are ignored.
@@ -378,14 +354,14 @@ const initialParams = knownParams(
   new URLSearchParams(window.location.search),
   MATCHUPS_COMMAND_KEYS,
 );
-loadTeamFromParams(initialParams);
+loadMatchupsFromParams(initialParams);
 if (initialParams.has("team")) {
-  showMatchupsMessage("loading...");
+  showResultsMessage("loading...");
 } else {
-  showMatchupsMessage("calculate to see results");
+  showResultsMessage("calculate to see results");
 }
 if (initialParams.toString() !== "") {
-  showCommand(teamParamsFromForm());
+  showCommand(matchupsParamsFromForm());
 }
 
 // When the page was opened from a link with a team, calculate it once the data has
@@ -394,12 +370,12 @@ loadData()
   .then(function () {
     if (!isReady) {
       // The status bar already says what went wrong.
-      showMatchupsMessage(dataNotReadyMessage());
+      showResultsMessage(dataNotReadyMessage());
       return;
     }
     if (initialParams.has("team")) {
       // Replaces "loading...", in case the link stops at a validation message.
-      showMatchupsMessage("calculate to see results");
+      showResultsMessage("calculate to see results");
       calculateMatchups();
     }
   })

@@ -313,15 +313,63 @@ function parseGen(value) {
   return gen;
 }
 
-// Shows the given generation in the page's #gen-select dropdown.
-// The "none" option has an empty value, which is how generation 0 is shown.
-function setGenSelectValue(gen) {
-  const genSelect = document.getElementById("gen-select");
+// Generation selector
+// Every tool page has the same #gen-select dropdown. Its options are filled in here
+// (see renderGenSelectOptions), and the chosen generation is kept in selectedGen.
+
+let selectedGen = 0; // 0 = no generation mechanics; 1-9 = specific generation; CHAMPIONS_GEN (31) = champions tier
+
+// The dropdown's options, in order. Generation 0 is "none", shown by an empty value.
+const GEN_SELECT_OPTIONS = [
+  { gen: 0, label: "none" },
+  { gen: 1, label: "gen 1 (RBY)" },
+  { gen: 2, label: "gen 2 (GSC)" },
+  { gen: 3, label: "gen 3 (RSE)" },
+  { gen: 4, label: "gen 4 (DPP)" },
+  { gen: 5, label: "gen 5 (BW)" },
+  { gen: 6, label: "gen 6 (XY)" },
+  { gen: 7, label: "gen 7 (SM)" },
+  { gen: 8, label: "gen 8 (SwSh)" },
+  { gen: 9, label: "gen 9 (SV)" },
+  { gen: CHAMPIONS_GEN, label: "champions" },
+];
+
+// The dropdown's value for a generation: "" for 0 (none), otherwise the number.
+function genSelectValue(gen) {
   if (gen === 0) {
-    genSelect.value = "";
-  } else {
-    genSelect.value = String(gen);
+    return "";
   }
+  return String(gen);
+}
+
+// Fills in the page's #gen-select dropdown, if it has one.
+function renderGenSelectOptions() {
+  const genSelect = document.getElementById("gen-select");
+  if (genSelect === null) {
+    return;
+  }
+  genSelect.innerHTML = GEN_SELECT_OPTIONS.map(function (option) {
+    return `<option value="${genSelectValue(option.gen)}">${option.label}</option>`;
+  }).join("");
+}
+
+// Selects a generation, and shows it in the dropdown.
+function setSelectedGen(gen) {
+  selectedGen = gen;
+  document.getElementById("gen-select").value = genSelectValue(gen);
+}
+
+// Keeps selectedGen in step with the dropdown when the user changes it.
+// afterChange is optional: a function to run after, e.g. to update the parts of the
+// form that depend on the generation.
+function bindGenSelect(afterChange) {
+  const genSelect = document.getElementById("gen-select");
+  genSelect.addEventListener("change", function () {
+    selectedGen = parseGen(genSelect.value);
+    if (afterChange !== undefined) {
+      afterChange();
+    }
+  });
 }
 
 // HTML template helpers
@@ -643,6 +691,14 @@ function clearURLParams() {
   history.replaceState(null, "", window.location.pathname);
 }
 
+// Saves the form into the URL query string and the command line, after it is run.
+// buildParams() returns the URL params for the form's current state.
+function saveFormToURL(buildParams) {
+  const params = buildParams();
+  setURLParams(params);
+  showCommand(params);
+}
+
 // Binds the Enter key to a callback, ignoring presses on buttons, selects, and links
 // (Enter already activates those), and in text boxes (Enter starts a new line there).
 function bindEnterKey(callback) {
@@ -846,6 +902,47 @@ function renderTeamGrid(elementId, types, bodyRows) {
       <tbody>${bodyRows}</tbody>
     </table>
   `;
+}
+
+// A count row at the bottom of a team grid, such as "# weak": one count per type column.
+// classForCount(count) gives each cell's color class (see the two functions below).
+function teamGridCountRow(label, counts, classForCount) {
+  const cells = counts
+    .map(function (count) {
+      return `<td class="${classForCount(count)}">${count}</td>`;
+    })
+    .join("");
+  return `<tr class="agg-row"><td class="sticky-col">${escapeHTML(label)}</td>${cells}</tr>`;
+}
+
+// Count colors for something bad, such as a shared weakness: redder the more team
+// members it applies to (1, 2, or 3 or more). No color for 0.
+function badCountClass(count) {
+  if (count === 0) {
+    return "";
+  }
+  if (count === 1) {
+    return "agg-w1";
+  }
+  if (count === 2) {
+    return "agg-w2";
+  }
+  return "agg-w3";
+}
+
+// Count colors for something good, such as a resistance: greener the more team members
+// it applies to (1, 2, or 3 or more). No color for 0.
+function goodCountClass(count) {
+  if (count === 0) {
+    return "";
+  }
+  if (count === 1) {
+    return "agg-r1";
+  }
+  if (count === 2) {
+    return "agg-r2";
+  }
+  return "agg-r3";
 }
 
 function effClass(mult) {
@@ -1992,6 +2089,8 @@ function bindTeamImport(applyTeam, readsMoves) {
 // Layout
 
 function injectLayout() {
+  renderGenSelectOptions();
+
   const isHome =
     location.pathname === "/" || location.pathname.endsWith("/index.html");
 

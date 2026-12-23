@@ -7,8 +7,6 @@
 // Levitate) are taken into account. Only each move's type is used, so the attacker's
 // abilities (such as Scrappy) and special cases (such as Freeze-Dry) are not detected.
 
-let selectedCoverageGen = 0; // 0 = no generation mechanics; 1-9 = specific generation; CHAMPIONS_GEN (31) = champions tier
-
 // TEAM_SIZE and MOVES_PER_POKEMON are in shared.js.
 function emptySlot() {
   const moves = [];
@@ -95,8 +93,8 @@ function slotFromURLText(text) {
 function coverageParamsFromForm() {
   const params = new URLSearchParams();
 
-  if (selectedCoverageGen) {
-    params.set("gen", selectedCoverageGen);
+  if (selectedGen) {
+    params.set("gen", selectedGen);
   }
 
   const formatParam = selectedFormatParam();
@@ -112,19 +110,11 @@ function coverageParamsFromForm() {
   return params;
 }
 
-// Saves the form into the URL query string and the command line.
-function pushCoverageToURL() {
-  const params = coverageParamsFromForm();
-  setURLParams(params);
-  showCommand(params);
-}
-
 // Fills in the generation and team from URL params (from the page URL or a typed command).
 // Anything not in the params goes back to its default. The Smogon format needs its month
 // list loaded, so it is handled separately (restoreFormatParam / previewFormatParam).
 function loadCoverageFromParams(params) {
-  selectedCoverageGen = parseGen(params.get("gen"));
-  setGenSelectValue(selectedCoverageGen);
+  setSelectedGen(parseGen(params.get("gen")));
 
   team = slotTextsFromTeamParam(params.get("team")).map(slotFromURLText);
   renderTeamInputs();
@@ -137,8 +127,8 @@ const NOT_HIT_COLS = 7;
 
 // Shows both result tables, empty, with a message in place of their rows,
 // e.g. "calculate to see results".
-function showOutputMessage(message) {
-  const types = typesExistingInGen(selectedCoverageGen);
+function showResultsMessage(message) {
+  const types = typesExistingInGen(selectedGen);
   document.getElementById("type-coverage-summary").textContent = "";
   renderTeamGrid(
     "type-coverage-grid",
@@ -182,16 +172,13 @@ function buildTeamMembers() {
 }
 
 async function calculateCoverage() {
-  let notReadyMessage = dataNotReadyMessage();
-  if (notReadyMessage === "") {
-    notReadyMessage = formatNotReadyMessage();
-  }
+  const notReadyMessage = dataOrFormatNotReadyMessage();
   if (notReadyMessage !== "") {
     alert(notReadyMessage);
     return;
   }
 
-  const gen = selectedCoverageGen;
+  const gen = selectedGen;
 
   const allMoveNames = team
     .flatMap((slot) => slot.moves)
@@ -258,7 +245,7 @@ async function calculateCoverage() {
     return;
   }
 
-  pushCoverageToURL();
+  saveFormToURL(coverageParamsFromForm);
   renderTypeCoverage(members, gen);
   renderNotHitList(attackingMoves, gen);
 }
@@ -304,13 +291,7 @@ function superEffectiveCountClass(count) {
   if (count === 0) {
     return "agg-w3";
   }
-  if (count === 1) {
-    return "agg-r1";
-  }
-  if (count === 2) {
-    return "agg-r2";
-  }
-  return "agg-r3";
+  return goodCountClass(count);
 }
 
 // The member's sprite and name, followed by the types of its attacking moves.
@@ -346,37 +327,33 @@ function renderTypeCoverage(members, gen) {
             { types: [type], abilities: [] },
             gen,
           );
-          // Neutral (1x) is left blank, so the cells that matter stand out.
-          let label = "";
-          if (multiplier !== 1) {
-            label = multiplier + "x";
-          }
-          return `<td class="${effClass(multiplier)}">${label}</td>`;
+          return `<td class="${effClass(multiplier)}">${effLabel(multiplier)}</td>`;
         })
         .join("");
       return `<tr><td class="sticky-col">${memberLabel(member)}</td>${cells}</tr>`;
     })
     .join("");
 
-  let coveredCount = 0;
-  const countCells = types
-    .map(function (type) {
-      const count = members.filter(function (member) {
-        const multiplier = bestMultiplier(
-          member.moves,
-          { types: [type], abilities: [] },
-          gen,
-        );
-        return multiplier >= 2;
-      }).length;
-      if (count > 0) {
-        coveredCount += 1;
-      }
-      return `<td class="${superEffectiveCountClass(count)}">${count}</td>`;
-    })
-    .join("");
+  // For each type: how many team members hit it super effectively.
+  const superEffectiveCounts = types.map(function (type) {
+    return members.filter(function (member) {
+      const multiplier = bestMultiplier(
+        member.moves,
+        { types: [type], abilities: [] },
+        gen,
+      );
+      return multiplier >= 2;
+    }).length;
+  });
+  const coveredCount = superEffectiveCounts.filter(function (count) {
+    return count > 0;
+  }).length;
 
-  const countRow = `<tr class="agg-row"><td class="sticky-col"># super effective</td>${countCells}</tr>`;
+  const countRow = teamGridCountRow(
+    "# super effective",
+    superEffectiveCounts,
+    superEffectiveCountClass,
+  );
 
   document.getElementById("type-coverage-summary").textContent =
     `${coveredCount} of ${types.length} types hit super effectively`;
@@ -455,10 +432,9 @@ function resetCoverage() {
   clearFormat();
   clearTeamImport();
   team = emptyTeam();
-  selectedCoverageGen = 0;
-  setGenSelectValue(0);
+  setSelectedGen(0);
   renderTeamInputs();
-  showOutputMessage("calculate to see results");
+  showResultsMessage("calculate to see results");
   clearURLParams();
 }
 
@@ -472,8 +448,7 @@ function loadExample() {
     "flutter-mane:moonblast.shadow-ball.dazzling-gleam.protect",
     "kingambit:kowtow-cleave.iron-head.sucker-punch.protect",
   ].map(slotFromURLText);
-  selectedCoverageGen = 9;
-  setGenSelectValue(9);
+  setSelectedGen(9);
   renderTeamInputs();
 }
 
@@ -482,10 +457,7 @@ function loadExample() {
 // handled through bindActions() (see "Event delegation" in shared.js).
 
 function bindControls() {
-  const genSelect = document.getElementById("gen-select");
-  genSelect.addEventListener("change", function () {
-    selectedCoverageGen = parseGen(genSelect.value);
-  });
+  bindGenSelect();
 
   bindClick("calculate-button", calculateCoverage);
   bindClick("reset-button", resetCoverage);
@@ -583,10 +555,10 @@ const initialParams = knownParams(
 );
 loadCoverageFromParams(initialParams);
 if (initialParams.toString() === "") {
-  showOutputMessage("calculate to see results");
+  showResultsMessage("calculate to see results");
 } else {
   showCommand(initialParams);
-  showOutputMessage("loading...");
+  showResultsMessage("loading...");
 }
 
 // When the page was opened from a shared link: once the Pokémon data and the format
@@ -597,7 +569,7 @@ Promise.all([loadData(), formatMonthsReady])
   .then(async function () {
     if (!isReady) {
       // The status bar already says what went wrong.
-      showOutputMessage(dataNotReadyMessage());
+      showResultsMessage(dataNotReadyMessage());
       return;
     }
     if (
@@ -607,7 +579,7 @@ Promise.all([loadData(), formatMonthsReady])
       return;
     }
     // Replaces "loading...", in case the link stops at a validation message.
-    showOutputMessage("calculate to see results");
+    showResultsMessage("calculate to see results");
     if (initialParams.has("format")) {
       await restoreFormatParam(initialParams.get("format"));
     }

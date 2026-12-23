@@ -2,7 +2,7 @@ const RESULT_COLS = 18;
 
 // State
 
-let selectedGen = 0; // 0 = no generation mechanics; 1-9 = specific generation; CHAMPIONS_GEN (31) = champions tier
+// The selected generation is selectedGen (in shared.js).
 
 let nameFilters = []; // [{ mode: "includes"|"excludes"|"is", texts: [] }]
 let pokemonTypeFilters = []; // [{ mode: "is"|"is-not", types: [] }]
@@ -23,17 +23,12 @@ function parseIntOrZero(text) {
 
 // Generation selector
 
-// Applies a generation change: removes types that didn't exist yet and re-renders the
-// type rows so they only offer types from that generation.
-function applySelectedGen(gen) {
-  selectedGen = gen;
+// Runs after the generation changes: removes types that didn't exist yet and re-renders
+// the type rows so they only offer types from that generation.
+function onGenChange() {
   pruneTypesForGen(selectedGen);
   renderPokemonTypeRows();
   renderTypeRows();
-}
-
-function onGenChange(value) {
-  applySelectedGen(parseGen(value));
 }
 
 // Regulation / Pokédex filter sets
@@ -94,8 +89,8 @@ function onFilterToggle(filterId, checked) {
   // Some filters belong to a generation, so selecting one also selects that generation.
   const meta = FILTER_DATA[filterId];
   if (meta && meta.gen) {
-    setGenSelectValue(meta.gen);
-    applySelectedGen(meta.gen);
+    setSelectedGen(meta.gen);
+    onGenChange();
   }
 }
 
@@ -597,13 +592,6 @@ function searchParamsFromForm() {
   return params;
 }
 
-// Saves all active filters into the URL query string and the command line.
-function pushFiltersToURL() {
-  const params = searchParamsFromForm();
-  setURLParams(params);
-  showCommand(params);
-}
-
 // Restores the sort dropdowns from the "sort" URL param (e.g. "spatk.desc").
 function loadSortFromURL(sortParam) {
   const sortStatSelect = document.getElementById("sort-stat");
@@ -633,10 +621,9 @@ function loadSortFromURL(sortParam) {
 // Anything not in the params goes back to its default, so the form shows exactly what
 // the params describe. The filter sets and the Smogon format need loaded data, so they
 // are handled separately (loadFilterSetsFromParams and restoreFormatParam).
-function loadFormFromParams(params) {
+function loadSearchFromParams(params) {
   // Generation context
-  selectedGen = parseGen(params.get("gen"));
-  setGenSelectValue(selectedGen);
+  setSelectedGen(parseGen(params.get("gen")));
 
   nameFilters = [];
   for (const row of params.getAll("name")) {
@@ -796,10 +783,7 @@ function matchesTypeEffectivenessMode(effectiveness, mode) {
 }
 
 async function runQuery() {
-  let notReadyMessage = dataNotReadyMessage();
-  if (notReadyMessage === "") {
-    notReadyMessage = formatNotReadyMessage();
-  }
+  const notReadyMessage = dataOrFormatNotReadyMessage();
   if (notReadyMessage !== "") {
     alert(notReadyMessage);
     return;
@@ -1009,7 +993,7 @@ async function runQuery() {
     return valueB - valueA;
   });
 
-  pushFiltersToURL();
+  saveFormToURL(searchParamsFromForm);
   renderResults(results, sortStat, sortDir, normalizedAbilities, gen);
 }
 
@@ -1142,9 +1126,9 @@ function sortBy(stat) {
 
 // Reset
 
-function reset() {
+function resetSearch() {
   clearFormat();
-  selectedGen = 0;
+  setSelectedGen(0);
   nameFilters = [];
   pokemonTypeFilters = [];
   moveGroups = [];
@@ -1159,7 +1143,6 @@ function reset() {
   renderAbilities();
   selectedFilters = new Set();
   renderFilterSets();
-  setGenSelectValue(0);
   document.getElementById("sort-stat").value = "id";
   document.getElementById("sort-dir").value = "asc";
   showResultsMessage("run a query to see result(s)");
@@ -1167,10 +1150,9 @@ function reset() {
 }
 
 function loadExample() {
-  reset();
+  resetSearch();
 
-  selectedGen = CHAMPIONS_GEN;
-  setGenSelectValue(CHAMPIONS_GEN);
+  setSelectedGen(CHAMPIONS_GEN);
 
   moveGroups = [
     {
@@ -1198,10 +1180,7 @@ function loadExample() {
 // attributes, handled through bindActions() (see "Event delegation" in shared.js).
 
 function bindStaticControls() {
-  const genSelect = document.getElementById("gen-select");
-  genSelect.addEventListener("change", function () {
-    onGenChange(genSelect.value);
-  });
+  bindGenSelect(onGenChange);
 
   bindClick("add-name-row", addNameFilter);
   bindClick("add-pokemon-type-row", addPokemonTypeRow);
@@ -1211,7 +1190,7 @@ function bindStaticControls() {
   bindClick("add-stat-row", addStat);
 
   bindClick("run-button", runQuery);
-  bindClick("reset-button", reset);
+  bindClick("reset-button", resetSearch);
   bindClick("example-button", loadExample);
   bindClick("refresh-button", refreshData);
 
@@ -1352,7 +1331,7 @@ function loadFilterSetsFromParams(params) {
 
 // While a command is being typed: copy it into the form, without running it.
 function previewSearchCommand(params) {
-  loadFormFromParams(params);
+  loadSearchFromParams(params);
   loadFilterSetsFromParams(params);
   previewFormatParam(params.get("format"));
 }
@@ -1384,7 +1363,7 @@ async function runRestoredQuery(params) {
 // the Smogon format to load, then run the query.
 async function runSearchCommand(params) {
   const restoreNumber = startRestore();
-  loadFormFromParams(params);
+  loadSearchFromParams(params);
   // The filter sets and the month list may still be loading (the Pokémon data can come
   // from the cache much sooner). Both promises always resolve, even when loading fails.
   await filtersReady;
@@ -1417,9 +1396,9 @@ const initialParams = knownParams(
   SEARCH_COMMAND_KEYS,
 );
 if (initialParams.toString() === "") {
-  reset();
+  resetSearch();
 } else {
-  loadFormFromParams(initialParams);
+  loadSearchFromParams(initialParams);
   showCommand(initialParams);
   showResultsMessage("loading...");
 }
