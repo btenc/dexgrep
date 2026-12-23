@@ -1,5 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
   <rect width="16" height="16" fill="#000"/>
-  <text x="50%" y="50%" dominant-baseline="central" text-anchor="middle"
-    font-family="monospace" font-size="13" letter-spacing="-1" fill="#fff">DG</text>
+  <!-- Letters drawn as pixel blocks (not text) so they look the same in every browser. -->
+  <g fill="#fff">
+    <!-- D -->
+    <rect x="1" y="3" width="5" height="2"/>
+    <rect x="1" y="11" width="5" height="2"/>
+    <rect x="1" y="3" width="2" height="10"/>
+    <rect x="5" y="4" width="2" height="8"/>
+    <!-- G -->
+    <rect x="10" y="3" width="5" height="2"/>
+    <rect x="9" y="4" width="2" height="8"/>
+    <rect x="10" y="11" width="5" height="2"/>
+    <rect x="13" y="8" width="2" height="4"/>
+    <rect x="12" y="8" width="3" height="2"/>
+  </g>
 </svg>
