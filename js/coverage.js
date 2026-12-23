@@ -132,10 +132,25 @@ function loadCoverageFromParams(params) {
 
 // Calculate
 
-// Shows a message in place of the results, e.g. "calculate to see results".
+// The number of columns in the "not hit super effectively" table (in coverage.html).
+const NOT_HIT_COLS = 7;
+
+// Shows both result tables, empty, with a message in place of their rows,
+// e.g. "calculate to see results".
 function showOutputMessage(message) {
-  document.getElementById("coverage-output").innerHTML =
-    `<p>${escapeHTML(message)}</p>`;
+  const types = typesExistingInGen(selectedCoverageGen);
+  document.getElementById("type-coverage-summary").textContent = "";
+  renderTeamGrid(
+    "type-coverage-grid",
+    types,
+    tableMessageRow(types.length + 1, message),
+  );
+
+  document.getElementById("not-hit-summary").textContent = "";
+  document.getElementById("not-hit-body").innerHTML = tableMessageRow(
+    NOT_HIT_COLS,
+    message,
+  );
 }
 
 // Turns the filled-in slots into team members:
@@ -244,8 +259,8 @@ async function calculateCoverage() {
   }
 
   pushCoverageToURL();
-  document.getElementById("coverage-output").innerHTML =
-    renderTypeCoverage(members, gen) + renderNotHitList(attackingMoves, gen);
+  renderTypeCoverage(members, gen);
+  renderNotHitList(attackingMoves, gen);
 }
 
 // The damage multiplier of the strongest of the given moves against a defender
@@ -361,18 +376,11 @@ function renderTypeCoverage(members, gen) {
     })
     .join("");
 
-  return `
-    <h2 class="output-heading">TYPE COVERAGE <small>${coveredCount} of ${types.length} types hit super effectively</small></h2>
-    <div class="team-grid">
-      <table>
-        <thead><tr><th class="sticky-col">pokémon</th>${typeHeaderCells(types)}</tr></thead>
-        <tbody>
-          ${rows}
-          <tr class="agg-row"><td class="sticky-col"># super effective</td>${countCells}</tr>
-        </tbody>
-      </table>
-    </div>
-  `;
+  const countRow = `<tr class="agg-row"><td class="sticky-col"># super effective</td>${countCells}</tr>`;
+
+  document.getElementById("type-coverage-summary").textContent =
+    `${coveredCount} of ${types.length} types hit super effectively`;
+  renderTeamGrid("type-coverage-grid", types, rows + countRow);
 }
 
 // Section 2: every Pokémon (in the selected generation, and Smogon format if one is
@@ -415,44 +423,32 @@ function renderNotHitList(attackingMoves, gen) {
   } else if (gen) {
     scope = ` in ${genLabel(gen)}`;
   }
-  const heading = `<h2 class="output-heading">NOT HIT SUPER EFFECTIVELY <small>${notHit.length} of ${checkedCount} pokémon${escapeHTML(scope)}</small></h2>`;
+  document.getElementById("not-hit-summary").textContent =
+    `${notHit.length} of ${checkedCount} pokémon${scope}`;
 
+  const notHitBody = document.getElementById("not-hit-body");
   if (notHit.length === 0) {
-    return heading + "<p>every pokémon is hit super effectively</p>";
+    notHitBody.innerHTML = tableMessageRow(
+      NOT_HIT_COLS,
+      "every pokémon is hit super effectively",
+    );
+    return;
   }
 
-  let usageHeader = "";
-  if (usageMap !== null) {
-    usageHeader = "<th>usage%</th>";
-  }
-
-  const rows = notHit
+  // The cells are in the order of the table's headers in coverage.html.
+  notHitBody.innerHTML = notHit
     .map(function ({ pokemon, genPokemon, best }) {
-      let usageCell = "";
-      if (usageMap !== null) {
-        usageCell = `<td class="sv">${usagePercentFor(pokemon).toFixed(2)}%</td>`;
-      }
       return `<tr>
         <td class="dex">${pokemon.id}</td>
-        <td class="name-col sticky-col">${spriteImage(pokemon)}${escapeHTML(pokeapiName(pokemon))}</td>
+        <td class="name-col sticky-col">${spriteImage(pokemon)}${escapeHTML(pokemon.baseName)}</td>
+        <td class="form-col">${escapeHTML(pokemon.form)}</td>
         <td>${genPokemon.types.map(typeBadge).join("")}</td>
-        ${usageCell}
+        ${renderUsageCell(pokemon)}
         <td class="sv ${effClass(best.multiplier)}">${best.multiplier}x</td>
         <td class="form-col">${escapeHTML(best.ability)}</td>
       </tr>`;
     })
     .join("");
-
-  return `
-    ${heading}
-    <p><small>best hit = your strongest move against it. ability = the ability that lowers it (e.g. levitate).</small></p>
-    <div id="table-wrapper">
-      <table>
-        <thead><tr><th>#</th><th class="name-col sticky-col">pokémon</th><th>type</th>${usageHeader}<th>best hit</th><th>ability</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-    </div>
-  `;
 }
 
 function resetCoverage() {

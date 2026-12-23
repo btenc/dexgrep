@@ -135,7 +135,37 @@
     </div>
     <small id="command-error" class="error-text" role="status"></small>
 
-    <div id="coverage-output"></div>
+    <h2 class="output-heading">
+      TYPE COVERAGE <small id="type-coverage-summary"></small>
+    </h2>
+    <div id="type-coverage-grid" class="team-grid"></div>
+
+    <h2 class="output-heading">
+      NOT HIT SUPER EFFECTIVELY <small id="not-hit-summary"></small>
+    </h2>
+    <p>
+      <small
+        >best hit = your strongest move against it. ability = the ability that
+        lowers it (e.g. levitate).</small
+      >
+    </p>
+    <!-- The #, name, form, type and usage% columns match the search table's. -->
+    <div id="table-wrapper">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th class="name-col sticky-col">name</th>
+            <th>form</th>
+            <th>type</th>
+            <th>usage%</th>
+            <th>best hit</th>
+            <th>ability</th>
+          </tr>
+        </thead>
+        <tbody id="not-hit-body"></tbody>
+      </table>
+    </div>
 
     <div id="site-footer"></div>
 

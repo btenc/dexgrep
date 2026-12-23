@@ -830,6 +830,24 @@ function typeHeaderCells(types) {
     .join("");
 }
 
+// A table row with one cell across every column, shown in place of results,
+// e.g. "calculate to see results".
+function tableMessageRow(columnCount, message) {
+  return `<tr><td colspan="${columnCount}">${escapeHTML(message)}</td></tr>`;
+}
+
+// Fills a team grid (the matchups and coverage tables): a "pokémon" column, then one
+// column per type. The type columns change with the generation, so the table is built
+// here instead of in the page's HTML. bodyRows is the HTML of its rows.
+function renderTeamGrid(elementId, types, bodyRows) {
+  document.getElementById(elementId).innerHTML = `
+    <table>
+      <thead><tr><th class="sticky-col">pokémon</th>${typeHeaderCells(types)}</tr></thead>
+      <tbody>${bodyRows}</tbody>
+    </table>
+  `;
+}
+
 function effClass(mult) {
   if (mult === 0) return "eff-0";
   if (mult <= 0.25) return "eff-025";

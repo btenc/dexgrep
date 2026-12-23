@@ -1049,14 +1049,6 @@ function renderAbilitiesCell(abilities, normalizedAbilities, gen) {
     .join(", ");
 }
 
-function renderUsageCell(pokemon) {
-  const percent = usagePercentFor(pokemon);
-  if (percent === null) {
-    return `<td class="sv">-</td>`;
-  }
-  return `<td class="sv">${percent.toFixed(2)}%</td>`;
-}
-
 function renderResults(results, sortStat, sortDir, normalizedAbilities, gen) {
   document.getElementById("result-count").textContent =
     `${results.length} result(s)`;
@@ -1078,8 +1070,10 @@ function renderResults(results, sortStat, sortDir, normalizedAbilities, gen) {
   }
 
   if (results.length === 0) {
-    document.getElementById("results-body").innerHTML =
-      `<tr><td colspan="${RESULT_COLS}">no results</td></tr>`;
+    document.getElementById("results-body").innerHTML = tableMessageRow(
+      RESULT_COLS,
+      "no results",
+    );
     return;
   }
 
@@ -1121,8 +1115,10 @@ function renderResults(results, sortStat, sortDir, normalizedAbilities, gen) {
 // Shows a message in place of the results, e.g. "run a query to see result(s)".
 function showResultsMessage(message) {
   document.getElementById("result-count").textContent = "";
-  document.getElementById("results-body").innerHTML =
-    `<tr><td colspan="${RESULT_COLS}">${escapeHTML(message)}</td></tr>`;
+  document.getElementById("results-body").innerHTML = tableMessageRow(
+    RESULT_COLS,
+    message,
+  );
 }
 
 // Clicking the column already sorted by flips the direction;

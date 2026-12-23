@@ -80,6 +80,16 @@ function usagePercentFor(pokemon) {
   return percent;
 }
 
+// The usage% table cell, shared by the search and coverage tables: the Pokémon's usage
+// in the selected format, or "-" when no format is loaded or it isn't used there.
+function renderUsageCell(pokemon) {
+  const percent = usagePercentFor(pokemon);
+  if (percent === null) {
+    return `<td class="sv">-</td>`;
+  }
+  return `<td class="sv">${percent.toFixed(2)}%</td>`;
+}
+
 // Request counters.
 // Each new month or format request increases its counter. When a response arrives, it is
 // only used if its counter is still the latest one. Otherwise the user has already picked

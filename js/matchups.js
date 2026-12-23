@@ -228,23 +228,20 @@ function calculateMatchups() {
   renderMatchupsGrid(resolved, gen);
 }
 
-function renderMatchupsGrid(resolved, gen = 0) {
+// Shows the matchups table, empty, with a message in place of its rows,
+// e.g. "calculate to see results".
+function showMatchupsMessage(message) {
+  const types = typesExistingInGen(selectedMatchupsGen);
+  renderTeamGrid(
+    "matchups-grid",
+    types,
+    tableMessageRow(types.length + 1, message),
+  );
+}
+
+function renderMatchupsGrid(resolved, gen) {
   // Only show types that existed in the selected generation
   const typesToShow = typesExistingInGen(gen);
-
-  const typeHeaders = typeHeaderCells(typesToShow);
-
-  if (resolved.length === 0) {
-    document.getElementById("matchups-grid").innerHTML = `
-      <div class="team-grid">
-        <table>
-          <thead><tr><th class="sticky-col">pokémon</th>${typeHeaders}</tr></thead>
-          <tbody><tr><td colspan="${typesToShow.length + 1}">calculate to see results</td></tr></tbody>
-        </table>
-      </div>
-    `;
-    return;
-  }
 
   // Every slot here has a Pokémon: calculateMatchups stops at unknown names first.
   const rows = resolved
@@ -285,18 +282,10 @@ function renderMatchupsGrid(resolved, gen = 0) {
     })
     .join("");
 
-  document.getElementById("matchups-grid").innerHTML = `
-    <div class="team-grid">
-      <table>
-        <thead><tr><th class="sticky-col">pokémon</th>${typeHeaders}</tr></thead>
-        <tbody>
-          ${rows}
-          <tr class="agg-row"><td class="sticky-col"># weak</td>${weakCells}</tr>
-          <tr class="agg-row"><td class="sticky-col"># resist</td>${resistCells}</tr>
-        </tbody>
-      </table>
-    </div>
-  `;
+  const weakRow = `<tr class="agg-row"><td class="sticky-col"># weak</td>${weakCells}</tr>`;
+  const resistRow = `<tr class="agg-row"><td class="sticky-col"># resist</td>${resistCells}</tr>`;
+
+  renderTeamGrid("matchups-grid", typesToShow, rows + weakRow + resistRow);
 }
 
 function loadExample() {
@@ -312,7 +301,7 @@ function loadExample() {
   selectedMatchupsGen = 9;
   setGenSelectValue(9);
   renderTeamInputs();
-  renderMatchupsGrid([]);
+  showMatchupsMessage("calculate to see results");
 }
 
 function resetMatchups() {
@@ -321,7 +310,7 @@ function resetMatchups() {
   selectedMatchupsGen = 0;
   renderTeamInputs();
   setGenSelectValue(0);
-  renderMatchupsGrid([]);
+  showMatchupsMessage("calculate to see results");
   clearURLParams();
 }
 
@@ -390,16 +379,27 @@ const initialParams = knownParams(
   MATCHUPS_COMMAND_KEYS,
 );
 loadTeamFromParams(initialParams);
-renderMatchupsGrid([]);
+if (initialParams.has("team")) {
+  showMatchupsMessage("loading...");
+} else {
+  showMatchupsMessage("calculate to see results");
+}
 if (initialParams.toString() !== "") {
   showCommand(teamParamsFromForm());
 }
 
 // When the page was opened from a link with a team, calculate it once the data has
-// loaded. (If loading failed, the status bar already says so.)
+// loaded.
 loadData()
   .then(function () {
-    if (isReady && initialParams.has("team")) {
+    if (!isReady) {
+      // The status bar already says what went wrong.
+      showMatchupsMessage(dataNotReadyMessage());
+      return;
+    }
+    if (initialParams.has("team")) {
+      // Replaces "loading...", in case the link stops at a validation message.
+      showMatchupsMessage("calculate to see results");
       calculateMatchups();
     }
   })
